@@ -1,7 +1,9 @@
-﻿
-my env/
-__pycahche__/
+﻿.venv/
+myenv/
+__pycache__/
 *.pyc
+.pytest_cache/
+*.egg-info/
 data/
 *.npy
 .ipynb_checkpoints/

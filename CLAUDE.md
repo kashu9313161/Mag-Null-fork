@@ -1,0 +1,71 @@
+# MAG_NULL — rules for Claude Code
+
+## What this is
+A passive (receive-only) RF drone detection and classification system with a 3D
+operator console. It is the owner's flagship portfolio project for drone / C-UAS /
+AI engineer roles. The owner (Keshav) is relearning the domain while building, and
+must be able to explain every module in an interview. Clarity beats cleverness.
+
+## Non-negotiable rules
+1. **No ground-truth leakage.** Each pipeline stage consumes only the output of the
+   previous stage. Simulators return ground truth separately (e.g. `iq, hops = ...`);
+   only tests and evaluation code may read it. Never pass labels or simulator state
+   into detection, feature extraction, or classification. (The legacy v1 classifier
+   was handed the true protocol — never repeat this.)
+2. **Every module ships with pytest tests.** Measurement and detection tests compare
+   against simulator ground truth with explicit tolerances.
+3. **No invented numbers.** Don't put metrics in docs, README, or comments unless they
+   were produced by code in this repo. State how each metric was computed.
+4. **ML evaluation is grouped by recording/session** (leave-one-recording-out or
+   grouped k-fold). Never random-split segments cut from the same recording.
+5. **Protocol parameters are unverified unless sourced.** Hop rates, channel counts,
+   and bandwidths need a cited source in a code comment; otherwise label the preset
+   "illustrative".
+6. **No empty stub files or folders.** Only create what is implemented.
+7. **One phase per session.** Propose a short plan before writing code. At the end,
+   stop, summarise, and do not start the next phase unasked.
+8. **Teach as you go.** End every task with: a plain-language explanation of what was
+   built and why, and 3–4 interview-check questions the owner should be able to answer.
+9. **Awareness system only.** No transmit or jamming code, no weapon-style UI
+   (no reticles or targeting language), never decode DJI DroneID payloads. Passive
+   geolocation estimates (TDoA/AoA) are allowed and must always display uncertainty.
+
+## Environment
+- Windows 11, PowerShell, Python 3.13, venv at `.venv`, package installed with `pip install -e .`
+- Tests: `pytest -v`. Scripts: `python -m scripts.<name>` from the repo root.
+- Branch `v2` is the rebuild. `legacy-v1` holds the old code — never modify it.
+- Commits: short, imperative, prefixed with the phase, e.g. `P3: add CFAR detector`.
+- Never commit `.venv`, `data/`, model weights, or large files. Datasets live in `data/` (gitignored).
+
+## Conventions
+- IQ arrays are `complex64`. Frequencies in Hz and times in seconds internally;
+  convert units only for display.
+- Type hints and docstrings on public functions. Prefer pure functions.
+- Python deps go in `pyproject.toml` `[project] dependencies`.
+
+## Target layout
+```
+magnull/
+  sources/    signal sources: simulator (done), file replay, SDR (later) — common interface
+  dsp/        spectrum (done), spectrogram + noise floor (done), detect (CFAR, bursts), features
+  ml/         datasets, training, grouped evaluation, inference (ONNX)
+  tracking/   contacts, Kalman filter, RF-silence state machine, swarm score
+  geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage
+  api/        FastAPI + WebSocket
+ui/           React + TypeScript + CesiumJS operator console (separate npm project)
+tests/  scripts/  docs/
+```
+
+## Status and roadmap
+- [x] P1 Spectrum analyzer — `magnull/dsp/spectrum.py`
+- [x] P2 Hopping simulator, spectrogram, percentile noise floor — `magnull/dsp/spectrogram.py`
+- [ ] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators
+- [ ] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall
+- [ ] P5 ML: public datasets, baseline + CNN, grouped evaluation, calibration, unknown/OOD class
+- [ ] P6 Tracking: contacts, Kalman, RF-silence (terminal-guidance) watchdog, swarm score
+- [ ] P7 Geolocation: simulated multi-sensor TDoA/AoA with uncertainty ellipsoids
+- [ ] P8 Propagation & coverage: FSPL, SRTM terrain masking, Fresnel, ITU diffraction, 3D coverage volumes
+- [ ] P9 Console depth: replay, history, health, alerts
+- [ ] P10 Ship: README, architecture diagram, requirements & model card, demo video
+
+Update this checklist when a phase is completed.
