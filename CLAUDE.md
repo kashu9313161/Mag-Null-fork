@@ -47,7 +47,7 @@ must be able to explain every module in an interview. Clarity beats cleverness.
 ```
 magnull/
   sources/    signal sources: simulator (done), file replay, SDR (later) — common interface
-  dsp/        spectrum (done), spectrogram + noise floor (done), detect (CFAR, bursts), features
+  dsp/        spectrum, spectrogram + noise floor, detect (CFAR, bursts), features (all done)
   ml/         datasets, training, grouped evaluation, inference (ONNX)
   tracking/   contacts, Kalman filter, RF-silence state machine, swarm score
   geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage
@@ -59,7 +59,7 @@ tests/  scripts/  docs/
 ## Status and roadmap
 - [x] P1 Spectrum analyzer — `magnull/dsp/spectrum.py`
 - [x] P2 Hopping simulator, spectrogram, percentile noise floor — `magnull/dsp/spectrogram.py`
-- [ ] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators
+- [x] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators — `magnull/dsp/detect.py`, `magnull/dsp/features.py`
 - [ ] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall
 - [ ] P5 ML: public datasets, baseline + CNN, grouped evaluation, calibration, unknown/OOD class
 - [ ] P6 Tracking: contacts, Kalman, RF-silence (terminal-guidance) watchdog, swarm score
