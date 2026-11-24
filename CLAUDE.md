@@ -46,11 +46,11 @@ must be able to explain every module in an interview. Clarity beats cleverness.
 ## Target layout
 ```
 magnull/
-  sources/    signal sources: simulator (done), file replay, SDR (later) — common interface
+  sources/    signal sources behind one interface: simulator, file replay, RTL-SDR (done)
   dsp/        spectrum, spectrogram + noise floor, detect (CFAR, bursts), features (all done)
   ml/         datasets, training, grouped evaluation, inference (ONNX)
   tracking/   contacts, Kalman filter, RF-silence state machine, swarm score
-  geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage
+  geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage (FSPL done)
   api/        FastAPI + WebSocket (done)
 ui/           React + TypeScript + CesiumJS operator console (separate npm project)
 tests/  scripts/  docs/
@@ -61,6 +61,7 @@ tests/  scripts/  docs/
 - [x] P2 Hopping simulator, spectrogram, percentile noise floor — `magnull/dsp/spectrogram.py`
 - [x] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators — `magnull/dsp/detect.py`, `magnull/dsp/features.py`
 - [x] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall — `magnull/api/`, `ui/`
+- [x] P4.5 Live RF: source interface + replay + RTL-SDR (receive only), switchable/tunable via REST, measured time ratio, free-space coverage estimate + 6 km ring, "Live RF" console tab — `magnull/sources/`, `magnull/geo/propagation.py`
 - [ ] P5 ML: public datasets, baseline + CNN, grouped evaluation, calibration, unknown/OOD class
 - [ ] P6 Tracking: contacts, Kalman, RF-silence (terminal-guidance) watchdog, swarm score
 - [ ] P7 Geolocation: simulated multi-sensor TDoA/AoA with uncertainty ellipsoids

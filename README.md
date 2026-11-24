@@ -41,8 +41,86 @@ Notes:
   `ui/.env.example` to `ui/.env` and set `VITE_CESIUM_ION_TOKEN` (`ui/.env` is
   gitignored).
 
-API: `GET /health`, `GET /config`, `WS /ws/live`. Interactive docs are at
-http://localhost:8765/docs.
+API: `GET /health`, `GET /config`, `GET|POST /source`, `POST /source/tune`,
+`GET /coverage`, `WS /ws/live`. Interactive docs are at http://localhost:8765/docs.
+
+## Live RF page (Phase 4.5)
+
+The **Live RF** tab in the console shows real radio activity from an RTL-SDR
+dongle (or a recorded IQ file) through the same spectrogram -> CA-CFAR -> burst
+pipeline, plus a computed coverage estimate on the globe. Everything is
+**receive only**: the controls set where to listen (centre frequency) and how
+much gain to apply. There is no transmit code.
+
+**What an RTL-SDR can and cannot see.** It tunes roughly 24-1766 MHz (R820T
+tuner, approximate; osmocom rtl-sdr wiki) at up to ~2.4 MS/s without dropping
+samples. Most drone control and video links use 2.4 GHz and 5.8 GHz, which are
+**out of its reach**. It can watch sub-GHz bands such as 433 / 868 / 915 MHz,
+used by some long-range RC and telemetry radios. Presets for those bands are in
+`magnull/sources/rtlsdr_source.py`, with the band source cited; the centre
+frequencies are illustrative.
+
+**Coverage estimate, not an emitter map.** One receiver can measure frequency,
+timing and power, but not where a transmitter is (that needs several sensors:
+TDoA/AoA, Phase 7). The globe instead shows how far an *assumed* emitter could
+be heard in free space, from a link budget (`magnull/geo/propagation.py`):
+
+- FSPL = 20 log10(d) + 20 log10(f) - 147.55 (d in m, f in Hz)
+- sensitivity = -174 dBm/Hz + 10 log10(bandwidth) + noise figure + required SNR
+- range = largest d with EIRP + Rx gain - losses - FSPL >= sensitivity, capped
+  by the smooth-Earth radio horizon (4/3 Earth radius).
+
+All inputs (EIRP, bandwidth, noise figure, required SNR, heights, losses) are
+illustrative and editable on the page. No terrain, buildings or foliage
+(Phase 8), so real ranges are usually much shorter. A dashed 6 km reference
+ring is always drawn for scale.
+
+### Live RF with an RTL-SDR (Windows)
+
+1. `pip install -e .` installs `pyrtlsdr[lib]`, which bundles the librtlsdr DLLs.
+2. Plug the dongle in. Run [Zadig](https://zadig.akeo.ie/), Options -> List All
+   Devices, choose **Bulk-In, Interface (Interface 0)** and install **WinUSB**.
+   (Windows otherwise loads a DVB-T TV driver that librtlsdr cannot use.)
+3. Close other SDR programs (SDR#, SDR++), which hold the device exclusively.
+4. Start the API and UI as above, open the **Live RF** tab and press
+   **RTL-SDR**. Try the *FM broadcast* preset first: it is always busy, so it
+   confirms the dongle and antenna work.
+
+Or start straight on the dongle:
+
+```powershell
+$env:MAGNULL_SOURCE = "rtlsdr"; $env:MAGNULL_RTL_FREQ = "868e6"; $env:MAGNULL_RTL_GAIN = "auto"
+uvicorn magnull.api.app:app --port 8765
+```
+
+If the dongle is missing, has the wrong driver, or is unplugged while running,
+the API reports why in `GET /source` (`last_error`, also shown on the page) and
+falls back to the simulator instead of crashing.
+
+`/config` and `/source` report `time_ratio`: signal seconds streamed per
+wall-clock second, measured over the last 5 s. The simulator shows about 0.025
+(40x slow motion, by design); a real-time source shows how close to 1.0 the
+pipeline keeps up, and `dropped_blocks` counts blocks skipped when it cannot.
+
+### Replay a recording (no hardware needed)
+
+```powershell
+python -m scripts.record_iq --freq 433.92e6 --seconds 10 data/capture_433.cu8   # from the dongle
+python -m scripts.record_iq --simulate --seconds 5 data/sim_hops.cu8           # simulated, illustrative
+```
+
+Then pick **Replay file** on the Live RF page (path relative to `data/`, plus
+the sample rate and centre frequency used, since raw `.cu8` / `.cfile` files
+carry no metadata), or set `MAGNULL_SOURCE=replay`, `MAGNULL_REPLAY_PATH`,
+`MAGNULL_REPLAY_RATE` and `MAGNULL_REPLAY_FREQ`. Replay files must live under
+`data/` (gitignored).
+
+**Your location.** Set the sensor site to where the antenna is with
+`MAGNULL_SITE_LAT`, `MAGNULL_SITE_LON` and `MAGNULL_SITE_ALT` so the coverage
+estimate and 6 km ring are drawn around you.
+
+The Vite proxy target can be changed with `MAGNULL_API` (default
+`127.0.0.1:8765`), e.g. to run a second copy of the backend on another port.
 
 ## Tests
 
