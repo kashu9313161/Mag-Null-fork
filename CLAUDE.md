@@ -51,7 +51,7 @@ magnull/
   ml/         datasets, training, grouped evaluation, inference (ONNX)
   tracking/   contacts, Kalman filter, RF-silence state machine, swarm score
   geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage
-  api/        FastAPI + WebSocket
+  api/        FastAPI + WebSocket (done)
 ui/           React + TypeScript + CesiumJS operator console (separate npm project)
 tests/  scripts/  docs/
 ```
@@ -60,7 +60,7 @@ tests/  scripts/  docs/
 - [x] P1 Spectrum analyzer — `magnull/dsp/spectrum.py`
 - [x] P2 Hopping simulator, spectrogram, percentile noise floor — `magnull/dsp/spectrogram.py`
 - [x] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators — `magnull/dsp/detect.py`, `magnull/dsp/features.py`
-- [ ] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall
+- [x] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall — `magnull/api/`, `ui/`
 - [ ] P5 ML: public datasets, baseline + CNN, grouped evaluation, calibration, unknown/OOD class
 - [ ] P6 Tracking: contacts, Kalman, RF-silence (terminal-guidance) watchdog, swarm score
 - [ ] P7 Geolocation: simulated multi-sensor TDoA/AoA with uncertainty ellipsoids
