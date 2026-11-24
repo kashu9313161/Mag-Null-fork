@@ -13,6 +13,7 @@ oven sweep) are ILLUSTRATIVE, not taken from any real protocol or product.
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -127,6 +128,7 @@ class FHSSConfig:
     bt: float | None = 0.5              # Gaussian filter; None -> plain 2-FSK
     snr_db: float = 20.0                # in-band SNR
     start_offset_s: float = 0.0
+    active_s: tuple[float, float] | None = None   # (on, off) in stream time; None = always
     label: str = "fhss"
 
 
@@ -138,100 +140,211 @@ class OvenConfig:
     each mains cycle, so it switches on and off at the mains rate (50 Hz in
     India). While on, its carrier wanders in frequency as the anode voltage
     changes; that is modelled as a sinusoidal sweep plus random-walk jitter, and
-    the sweep centre drifts slowly (warm-up). All numbers here are illustrative.
+    the sweep centre wanders slowly (warm-up / load). All numbers illustrative.
     """
     centre_hz: float = 4e6
     sweep_hz: float = 3e6               # peak-to-peak sweep within one on-period
-    drift_hz_per_s: float = 2e6         # slow drift of the sweep centre
+    wander_hz: float = 1e6              # amplitude of the slow wander of the sweep centre
+    wander_period_s: float = 10.0
     jitter_hz: float = 50e3             # rms of the random-walk frequency jitter
     mains_hz: float = 50.0              # India
     on_fraction: float = 0.5            # on for one half-cycle
     snr_db: float = 15.0                # SNR in a 1 MHz reference bandwidth
     reference_bw_hz: float = 1e6
+    active_s: tuple[float, float] | None = None
     label: str = "microwave_oven"
 
 
+@dataclass
+class OFDMConfig:
+    """ILLUSTRATIVE wideband OFDM burst emitter (a video-downlink-like signal).
+
+    Not a model of any real protocol: random QPSK on the subcarriers inside the
+    bandwidth, no cyclic prefix or pilots. It exists to test that a burst much
+    wider than the narrowband CFAR guard is still detected as one burst.
+    """
+    centre_hz: float = 0.0
+    bandwidth_hz: float = 10e6
+    burst_s: float = 2e-3
+    interval_s: float = 10e-3
+    snr_db: float = 15.0                # in-band SNR
+    n_fft: int = 1024                   # sets the subcarrier spacing: sample_rate / n_fft
+    start_offset_s: float = 1e-3
+    active_s: tuple[float, float] | None = None
+    label: str = "ofdm"
+
+
+def ofdm(n_samples: int, sample_rate: float, bandwidth_hz: float, n_fft: int,
+         rng: np.random.Generator) -> tuple[np.ndarray, float]:
+    """Unit-power OFDM baseband: random QPSK on the subcarriers inside +/- bandwidth/2.
+
+    Returns (iq, true occupied bandwidth = active subcarriers * spacing).
+    """
+    spacing = sample_rate / n_fft
+    half = int(round(bandwidth_hz / spacing / 2))
+    active = np.r_[1:half + 1, -half:0]                      # skip the DC subcarrier
+    n_sym = -(-n_samples // n_fft)
+    grid = np.zeros((n_sym, n_fft), dtype=np.complex128)
+    qpsk = (rng.choice([-1.0, 1.0], (n_sym, active.size))
+            + 1j * rng.choice([-1.0, 1.0], (n_sym, active.size))) / np.sqrt(2)
+    grid[:, active % n_fft] = qpsk
+    x = np.fft.ifft(grid, axis=1).ravel()[:n_samples]
+    x /= np.sqrt(np.mean(np.abs(x) ** 2))
+    return x.astype(np.complex64), float(active.size * spacing)
+
+
+@lru_cache(maxsize=32)
+def _gfsk_obw(sample_rate: float, symbol_rate: float, deviation_hz: float,
+              bt: float | None) -> float:
+    """True 99 % bandwidth of a GFSK modulation, from a long clean reference (cached)."""
+    reference = gfsk(1 << 17, sample_rate, symbol_rate, deviation_hz, bt,
+                     np.random.default_rng(12345))
+    return float(occupied_bandwidth(reference, sample_rate))
+
+
+def _active(window: tuple[float, float] | None, t: float) -> bool:
+    return window is None or window[0] <= t < window[1]
+
+
+def _slots(t0: float, t1: float, interval: float, length: float, offset: float):
+    """Index k and start time of each on-period [offset + k*interval, +length)
+    that overlaps the block [t0, t1)."""
+    k = max(0, int(np.floor((t0 - offset - length) / interval)) + 1)
+    while offset + k * interval < t1:
+        yield k, offset + k * interval
+        k += 1
+
+
+def _place(sig: np.ndarray, base: np.ndarray, start_s: float, t0: float,
+           sample_rate: float, amplitude: float, freq_hz: float) -> bool:
+    """Add `base`, starting at stream time start_s, into the block starting at t0.
+    The part before t0 or after the block end is cut. False if nothing overlaps."""
+    i0 = int(round((start_s - t0) * sample_rate))         # < 0 if it began earlier
+    lo, hi = max(i0, 0), min(i0 + len(base), len(sig))
+    if hi <= lo:
+        return False
+    t_on = np.arange(lo - i0, hi - i0) / sample_rate
+    sig[lo:hi] = amplitude * base[lo - i0:hi - i0] * np.exp(1j * 2 * np.pi * freq_hz * t_on)
+    return True
+
+
 def _fhss(cfg: FHSSConfig, sample_rate: float, n_total: int, noise_psd: float,
-          rng: np.random.Generator) -> tuple[np.ndarray, EmitterTruth]:
+          t0: float, pattern: tuple) -> tuple[np.ndarray, EmitterTruth]:
+    """Hops on a fixed grid in STREAM time: hop k starts at
+    start_offset + k * hop_interval, on a channel drawn from an RNG seeded with
+    (pattern, k). So a hop pattern continues seamlessly across blocks."""
     n_hop = int(round(cfg.hop_interval_s * sample_rate))
     n_on = int(round(n_hop * cfg.duty))
-
-    # Ground-truth bandwidth from a long clean stretch of this exact modulation.
-    reference = gfsk(1 << 17, sample_rate, cfg.symbol_rate, cfg.deviation_hz, cfg.bt, rng)
-    obw = float(occupied_bandwidth(reference, sample_rate))
-
+    hop_s, dwell_s = n_hop / sample_rate, n_on / sample_rate
+    obw = _gfsk_obw(sample_rate, cfg.symbol_rate, cfg.deviation_hz, cfg.bt)
     # Scale unit-power GFSK so that power / (noise PSD * bandwidth) = SNR.
     amplitude = np.sqrt(10 ** (cfg.snr_db / 10) * noise_psd * obw)
 
     sig = np.zeros(n_total, dtype=np.complex64)
     bursts = []
-    t_on = np.arange(n_on) / sample_rate
-    first = int(round(cfg.start_offset_s * sample_rate))
-    for start in range(first, n_total - n_on + 1, n_hop):
-        f = float(rng.choice(cfg.channels_hz))
-        base = gfsk(n_on, sample_rate, cfg.symbol_rate, cfg.deviation_hz, cfg.bt, rng)
-        sig[start:start + n_on] = amplitude * base * np.exp(1j * 2 * np.pi * f * t_on)
-        bursts.append(TruthBurst(start / sample_rate, (start + n_on) / sample_rate, f, obw))
+    t1 = t0 + n_total / sample_rate
+    for k, start_s in _slots(t0, t1, hop_s, dwell_s, cfg.start_offset_s):
+        if not _active(cfg.active_s, start_s):
+            continue
+        hop_rng = np.random.default_rng((*pattern, k))
+        f = float(hop_rng.choice(cfg.channels_hz))
+        base = gfsk(n_on, sample_rate, cfg.symbol_rate, cfg.deviation_hz, cfg.bt, hop_rng)
+        if _place(sig, base, start_s, t0, sample_rate, amplitude, f):
+            bursts.append(TruthBurst(start_s, start_s + dwell_s, f, obw))
 
-    params = dict(hop_interval_s=n_hop / sample_rate, dwell_s=n_on / sample_rate,
+    params = dict(hop_interval_s=hop_s, dwell_s=dwell_s,
                   symbol_rate=cfg.symbol_rate, deviation_hz=cfg.deviation_hz, bt=cfg.bt,
                   occupied_bandwidth_hz=obw,
                   carson_bandwidth_hz=carson_bandwidth(cfg.deviation_hz, cfg.symbol_rate),
-                  snr_db=cfg.snr_db, n_channels=len(cfg.channels_hz), illustrative=True)
+                  snr_db=cfg.snr_db, n_channels=len(cfg.channels_hz),
+                  channels_hz=tuple(cfg.channels_hz), illustrative=True)
     return sig, EmitterTruth(cfg.label, "fhss", bursts, params)
 
 
 def _oven(cfg: OvenConfig, sample_rate: float, n_total: int, noise_psd: float,
-          rng: np.random.Generator) -> tuple[np.ndarray, EmitterTruth]:
-    t = np.arange(n_total) / sample_rate
+          rng: np.random.Generator, t0: float) -> tuple[np.ndarray, EmitterTruth]:
+    t = t0 + np.arange(n_total) / sample_rate                  # stream time
     period = 1 / cfg.mains_hz
+    on_s = cfg.on_fraction * period
     phase_in_cycle = (t % period) / period
     on = phase_in_cycle < cfg.on_fraction
+    if cfg.active_s is not None:
+        on &= (t >= cfg.active_s[0]) & (t < cfg.active_s[1])
 
-    # Instantaneous frequency: drifting centre + one sweep per on-period + jitter.
+    # Instantaneous frequency: wandering centre + one sweep per on-period + jitter.
     # Half a sine per on-period: the carrier rises by sweep_hz and falls back.
     sweep = cfg.sweep_hz * (np.sin(np.pi * phase_in_cycle / cfg.on_fraction) - 0.5)
     jitter = np.cumsum(rng.standard_normal(n_total))
     jitter *= cfg.jitter_hz / (np.std(jitter) + 1e-12)
-    freq = cfg.centre_hz + cfg.drift_hz_per_s * t + sweep + jitter
+    wander = cfg.wander_hz * np.sin(2 * np.pi * t / cfg.wander_period_s)
+    freq = cfg.centre_hz + wander + sweep + jitter
 
     amplitude = np.sqrt(10 ** (cfg.snr_db / 10) * noise_psd * cfg.reference_bw_hz)
     phase = 2 * np.pi * np.cumsum(freq) / sample_rate
     sig = (amplitude * on * np.exp(1j * phase)).astype(np.complex64)
 
     bursts = []
-    for k in range(int(np.ceil(t[-1] / period)) + 1):
-        start, end = k * period, k * period + cfg.on_fraction * period
-        if start >= t[-1]:
-            break
-        idx = (t >= start) & (t < min(end, t[-1]))
-        lo, hi = freq[idx].min(), freq[idx].max()
-        bursts.append(TruthBurst(start, min(end, t[-1]), float((lo + hi) / 2), float(hi - lo)))
+    for _k, start in _slots(t[0], t[-1], period, on_s, 0.0):
+        idx = (t >= start) & (t < start + on_s) & on
+        if idx.any():
+            lo, hi = freq[idx].min(), freq[idx].max()
+            bursts.append(TruthBurst(float(start), float(start + on_s),
+                                     float((lo + hi) / 2), float(hi - lo)))
 
-    params = dict(mains_hz=cfg.mains_hz, on_fraction=cfg.on_fraction,
-                  sweep_hz=cfg.sweep_hz, snr_db=cfg.snr_db, illustrative=True)
+    params = dict(mains_hz=cfg.mains_hz, on_fraction=cfg.on_fraction, hop_interval_s=period,
+                  dwell_s=on_s, sweep_hz=cfg.sweep_hz, snr_db=cfg.snr_db, illustrative=True)
     return sig, EmitterTruth(cfg.label, "microwave_oven", bursts, params)
 
 
+def _ofdm(cfg: OFDMConfig, sample_rate: float, n_total: int, noise_psd: float,
+          t0: float, pattern: tuple) -> tuple[np.ndarray, EmitterTruth]:
+    n_on = int(round(cfg.burst_s * sample_rate))
+    sig = np.zeros(n_total, dtype=np.complex64)
+    bursts = []
+    obw = cfg.bandwidth_hz
+    t1 = t0 + n_total / sample_rate
+    for k, start_s in _slots(t0, t1, cfg.interval_s, cfg.burst_s, cfg.start_offset_s):
+        if not _active(cfg.active_s, start_s):
+            continue
+        base, obw = ofdm(n_on, sample_rate, cfg.bandwidth_hz, cfg.n_fft,
+                         np.random.default_rng((*pattern, k)))
+        amplitude = np.sqrt(10 ** (cfg.snr_db / 10) * noise_psd * obw)
+        if _place(sig, base, start_s, t0, sample_rate, amplitude, cfg.centre_hz):
+            bursts.append(TruthBurst(start_s, start_s + cfg.burst_s, cfg.centre_hz, obw))
+    params = dict(hop_interval_s=cfg.interval_s, dwell_s=cfg.burst_s,
+                  occupied_bandwidth_hz=obw, snr_db=cfg.snr_db, illustrative=True)
+    return sig, EmitterTruth(cfg.label, "ofdm", bursts, params)
+
+
 def scene(sample_rate: float, duration_s: float, emitters: list,
-          noise_power: float = 1.0, seed: int = 0) -> tuple[np.ndarray, list[EmitterTruth]]:
+          noise_power: float = 1.0, seed: int = 0, t0_s: float = 0.0,
+          pattern_seed: int | None = None) -> tuple[np.ndarray, list[EmitterTruth]]:
     """Sum several emitters over one shared noise floor.
 
     `noise_power` is the total noise power across the full sample rate, so the
     noise power spectral density is noise_power / sample_rate. Each emitter's
     amplitude is set from its own in-band SNR against that density.
+
+    Streaming: `t0_s` is the stream time of the first sample. Hop/burst timing
+    and channel choices depend only on stream time and `pattern_seed` (default:
+    `seed`), so consecutive blocks generated with the same pattern seed continue
+    each emitter's pattern; `seed` drives the noise. Truth times are stream time.
     Returns (iq, truths) with one EmitterTruth per emitter, in input order.
     """
     rng = np.random.default_rng(seed)
+    pattern_seed = seed if pattern_seed is None else pattern_seed
     n_total = int(round(duration_s * sample_rate))
     noise_psd = noise_power / sample_rate
     iq = awgn(n_total, noise_power, rng)
     truths = []
-    for cfg in emitters:
+    for i, cfg in enumerate(emitters):
+        pattern = (pattern_seed, i)
         if isinstance(cfg, FHSSConfig):
-            sig, truth = _fhss(cfg, sample_rate, n_total, noise_psd, rng)
+            sig, truth = _fhss(cfg, sample_rate, n_total, noise_psd, t0_s, pattern)
         elif isinstance(cfg, OvenConfig):
-            sig, truth = _oven(cfg, sample_rate, n_total, noise_psd, rng)
+            sig, truth = _oven(cfg, sample_rate, n_total, noise_psd, rng, t0_s)
+        elif isinstance(cfg, OFDMConfig):
+            sig, truth = _ofdm(cfg, sample_rate, n_total, noise_psd, t0_s, pattern)
         else:
             raise TypeError(f"unknown emitter config {type(cfg).__name__}")
         iq += sig
