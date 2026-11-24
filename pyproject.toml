@@ -6,7 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "magnull"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "matplotlib", "fastapi", "uvicorn[standard]", "httpx"]
+dependencies = ["numpy", "scipy", "matplotlib", "fastapi", "uvicorn[standard]", "httpx",
+                "pyrtlsdr[lib]"]   # RTL-SDR (receive only); [lib] bundles librtlsdr DLLs
 
 [tool.setuptools.packages.find]
 include = ["magnull*"]
