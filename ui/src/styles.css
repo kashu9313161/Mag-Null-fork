@@ -104,3 +104,12 @@ button:disabled { opacity: 0.5; cursor: wait; }
   .panels section.grow { max-height: 360px; }
   .masthead { flex-direction: column; align-items: flex-start; }
 }
+
+.drone-picker { display: inline-flex; align-items: center; gap: 2px; }
+.drone-picker span { margin-right: 6px; }
+.drone-picker button {
+  font: 500 11px var(--mono); color: var(--muted); background: transparent;
+  border: 1px solid var(--rule); padding: 2px 8px; cursor: pointer;
+}
+.drone-picker button.on { color: #000; background: var(--ink); border-color: var(--ink); }
+.drone-picker button:hover:not(.on) { color: var(--ink); }

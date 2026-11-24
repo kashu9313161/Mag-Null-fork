@@ -175,6 +175,8 @@ export interface ContactDetail {
 export type LinkStatus = "connecting" | "live" | "reconnecting";
 
 export type SourceKind = "simulator" | "rtlsdr" | "replay";
+/** How many simulated drones the simulator source creates (plus the oven). */
+export type SceneOption = "1" | "5" | "many";
 
 export interface Preset {
   name: string;
@@ -200,6 +202,9 @@ export interface SourceStatus {
   dropped_blocks: number;
   last_error: string | null;
   presets: Preset[];
+  /** Simulator drone-count preset ("1" | "5" | "many"), null for other sources. */
+  scene: SceneOption | null;
+  scene_options: SceneOption[];
 }
 
 export interface SourceSpec {
@@ -208,6 +213,7 @@ export interface SourceSpec {
   sample_rate_hz?: number;
   gain_db?: number | null;
   path?: string;
+  scene?: SceneOption;
 }
 
 /** Inputs the operator can change; all defaults are illustrative assumptions. */

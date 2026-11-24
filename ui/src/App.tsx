@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BurstList } from "./components/BurstList";
+import { DronePicker } from "./components/DronePicker";
 import { Globe } from "./components/Globe";
 import { CoveragePanel, SourcePanel } from "./components/LiveRfPanel";
 import { Spectrum } from "./components/Spectrum";
@@ -13,7 +14,7 @@ type Page = "console" | "live";
 export function App() {
   const [page, setPage] = useState<Page>("console");
   const { config, status, frame, bursts, fps } = useLive();
-  const source = useSource(page === "live");
+  const source = useSource(true); // polled on both pages: the drone picker lives in the header
   const [inputs, setInputs] = useState(DEFAULT_COVERAGE_INPUTS);
   const tunedHz = source.status?.centre_freq_hz || undefined;
   const coverage = useCoverage(page === "live", inputs, tunedHz);
@@ -68,6 +69,7 @@ export function App() {
           </span>
           <span>{fps.toFixed(1)} frames/s</span>
           <span>seq {frame?.seq ?? "—"}</span>
+          <DronePicker status={source.status} busy={source.busy} select={source.select} />
           <span>source: {config?.source ?? "—"}</span>
           {tuned && <span>{(frame!.centre_freq_hz / 1e6).toFixed(3)} MHz</span>}
         </div>

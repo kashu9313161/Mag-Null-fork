@@ -154,6 +154,25 @@ the tests that reads ground truth, and are labelled as simulation truth.
 API: `GET /contacts`, `GET /contacts/{id}` (last 30 s of bursts, channel and
 hop-interval histograms, power series), `GET /alerts`.
 
+**How many drones.** The header's *Simulated drones* picker (1 / 5 / many)
+chooses the simulator scene: 1, 5 or 10 illustrative hoppers, always plus the
+oven. Equivalent: `POST /source {"kind": "simulator", "scene": "many"}`, or
+`MAGNULL_SCENE=1|5|many` at startup (default 5). Picking one while a real
+receiver runs switches back to the simulator. `python -m scripts.scene_sizes`
+measures each preset (1 s of stream, default SNRs, seed 0):
+
+| preset | confirmed contacts | drones matched | purity | completeness |
+|---|---|---|---|---|
+| 1 | 2 | 1 / 1 | 1.000 | 1.000 |
+| 5 | 7 | 5 / 5 | 0.947 | 0.917 |
+| many (10) | 15 | 8 / 10 | 0.728 | 0.662 |
+
+"Many" is a crowded band on purpose: hops collide and contacts get mixed or
+split, which shows where single-sensor, measurement-only association breaks
+down. It is capped at 10 drones because the simulator plus pipeline then needs
+about 1.6 s of compute per 50 ms block, close to the 2 s the 10 Hz live stream
+allows (same script).
+
 To see it, `python -m scripts.plot_contacts --seconds 0.3 --snr 10` draws the
 demo scene's spectrogram with bursts boxed and coloured by contact, and prints
 the evaluation scores in the title.

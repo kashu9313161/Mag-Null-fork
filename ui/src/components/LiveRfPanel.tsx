@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Coverage, CoverageInputs, SourceKind, SourceStatus } from "../types";
+import type { Coverage, CoverageInputs, SourceKind, SourceSpec, SourceStatus } from "../types";
 
 const KINDS: { kind: SourceKind; label: string }[] = [
   { kind: "simulator", label: "Simulator" },
@@ -13,7 +13,7 @@ interface SourceProps {
   status: SourceStatus | null;
   busy: boolean;
   error: string | null;
-  select: (spec: { kind: SourceKind; centre_freq_hz?: number; sample_rate_hz?: number; path?: string }) => void;
+  select: (spec: SourceSpec) => void;
   tune: (hz: number) => void;
   setGain: (db: number | null) => void;
 }
@@ -51,7 +51,7 @@ export function SourcePanel({ status, busy, error, select, tune, setGain }: Sour
                       sample_rate_hz: Number(replayRate) * 1e6,
                       centre_freq_hz: Number(replayFreq) * 1e6,
                     })
-                  : select({ kind })
+                  : select({ kind, scene: status?.scene ?? "5" })
             }
           >
             {label}
