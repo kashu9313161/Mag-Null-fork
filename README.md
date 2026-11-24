@@ -122,6 +122,42 @@ estimate and 6 km ring are drawn around you.
 The Vite proxy target can be changed with `MAGNULL_API` (default
 `127.0.0.1:8765`), e.g. to run a second copy of the backend on another port.
 
+## Contacts from RF (Phase 5)
+
+Detected bursts are grouped into **contacts** ("one emitter we keep hearing"),
+from measurements only (`magnull/tracking/`):
+
+- **Association:** each new burst is gated against existing contacts on
+  bandwidth, duration, SNR and hop timing. Bursts that overlap in time are
+  assigned jointly with the Hungarian method. Bursts that match nothing start a
+  TENTATIVE contact.
+- **Lifecycle:** TENTATIVE -> CONFIRMED (3 of the first 4 20-ms looks hold a
+  burst) -> QUIET (silent for max(5 x hop interval, 0.1 s)) -> LOST (silent for
+  2 s). IDs (`C-0001`, ...) are never reused. The chosen values and how they
+  were tuned are recorded in `magnull/tracking/contacts.py`; the stray-burst
+  comparison can be rerun with `python -m scripts.tune_confirmation`.
+- **Hop profile and waveform type:** measured hop interval, jitter, dwell,
+  duty cycle, channels and occupancy, with `insufficient_evidence` below 8
+  bursts. Waveform type comes from rules on measured features:
+  narrowband_hopper, wideband_ofdm, fixed_carrier, swept_interferer or unknown.
+- **Alerts (state only):** new confirmed contact, contact quiet, contact lost,
+  hop-profile change.
+- **Wideband fix:** a second, coarse-resolution CFAR pass detects bursts too wide
+  for the narrow-hop guard band. A wide burst now comes out as one burst.
+
+Every value comes from the RF pipeline. For the simulator source only, frames
+also carry `eval` (each contact matched to the true emitter, with measured vs
+true hop interval, bandwidth and centre, plus association purity) and
+`sim_truth_tracks`. Both are produced by `magnull/eval/`, the only code outside
+the tests that reads ground truth, and are labelled as simulation truth.
+
+API: `GET /contacts`, `GET /contacts/{id}` (last 30 s of bursts, channel and
+hop-interval histograms, power series), `GET /alerts`.
+
+To see it, `python -m scripts.plot_contacts --seconds 0.3 --snr 10` draws the
+demo scene's spectrogram with bursts boxed and coloured by contact, and prints
+the evaluation scores in the title.
+
 ## Tests
 
 ```powershell

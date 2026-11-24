@@ -66,7 +66,7 @@ tests/  scripts/  docs/
 - [x] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall — `magnull/api/`, `ui/`
 - [x] P4.5 Live RF: source interface + replay + RTL-SDR (receive only), switchable/tunable via REST, measured time ratio, free-space coverage estimate + 6 km ring, "Live RF" console tab — `magnull/sources/`, `magnull/geo/propagation.py`
 Plan from P5 onward: `docs/PLAN.md` (supersedes the old P5-P10 list).
-- [ ] P5 Contacts from RF: demo scene, wideband detection fix, association + lifecycle, hop profile, alerts, eval module, contacts API
+- [x] P5 Contacts from RF: demo scene, wideband detection fix, association + lifecycle, hop profile, alerts, eval module, contacts API — `magnull/tracking/`, `magnull/eval/`, `magnull/dsp/blocks.py`
 - [ ] P6 Operator console: contacts rail, inspector, per-contact RF views, alerts strip, evaluation overlay
 - [ ] P7 Workflow, history, evidence: risk score, alert rules, operator workflow, SQLite, SigMF evidence, replay
 - [ ] P8 ML classification: public datasets, baseline + CNN, ONNX, grouped evaluation, calibration, unknown/OOD
