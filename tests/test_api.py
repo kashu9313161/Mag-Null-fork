@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from magnull.api.app import create_app
 from magnull.api.live import LiveConfig, LiveSession, compute_block, sim_drone_position
 from magnull.api.schemas import Frame, Site
+from magnull.sources.simulated import SimulatorSource
 
 DELHI = Site(lat=28.6139, lon=77.2090, alt_m=216.0)
 
@@ -27,6 +28,7 @@ def test_config_reports_site_and_receiver(client):
     cfg = client.get("/config").json()
     assert cfg["site"] == {"lat": 28.6139, "lon": 77.2090, "alt_m": 216.0}
     assert cfg["sample_rate_hz"] == 20e6 and cfg["fft_size"] == 1024
+    assert cfg["source"] == "simulator" and cfg["centre_freq_hz"] == 0.0
     # Display bins span the band: last bin centre = first + (n - 1) * step, inside +/- fs/2.
     last = cfg["freq_start_hz"] + (cfg["display_bins"] - 1) * cfg["freq_step_hz"]
     assert -10e6 < cfg["freq_start_hz"] < last < 10e6
@@ -37,6 +39,7 @@ def test_websocket_streams_valid_frames(client):
         frames = [Frame.model_validate_json(ws.receive_text()) for _ in range(3)]
     for f in frames:
         assert len(f.spectrum_db) == 256 and len(f.noise_floor_db) == 256
+        assert f.sim_truth_position is not None          # simulator source only
     assert frames[0].seq < frames[1].seq < frames[2].seq
     assert frames[0].t_s < frames[1].t_s < frames[2].t_s
 
@@ -49,8 +52,8 @@ def test_frames_carry_no_simulator_truth_except_the_labelled_position():
 
 def test_block_detects_bursts_and_assigns_each_to_one_frame():
     cfg = LiveConfig(site=DELHI)
-    frames = compute_block(cfg, 0)
-    assert len(frames) == cfg.frames_per_block
+    frames = compute_block(cfg, SimulatorSource(seed=0), 0)
+    assert len(frames) == 20                     # simulator: 50 ms block in 20 frames
     bursts = [(b.start_s, b.freq_hz) for f in frames for b in f["bursts"]]
     assert len(bursts) >= 5                      # 50 ms holds ~10 + ~16 hops and an oven burst
     starts = [s for s, _ in bursts]
@@ -59,15 +62,15 @@ def test_block_detects_bursts_and_assigns_each_to_one_frame():
 
 
 def test_session_keeps_stream_time_continuous_across_blocks():
-    cfg = LiveConfig(site=DELHI, frames_per_block=4)
-    session = LiveSession(cfg)
+    cfg = LiveConfig(site=DELHI)
+    session = LiveSession(cfg, SimulatorSource(seed=0))
     try:
-        times = [session.next_frame(0.0).t_s for _ in range(9)]   # crosses two block edges
+        times = [session.next_frame(0.0).t_s for _ in range(45)]  # crosses two block edges
     finally:
         session.close()
     steps = [b - a for a, b in zip(times, times[1:])]
     assert all(s > 0 for s in steps)
-    assert max(steps) == pytest.approx(cfg.block_s / cfg.frames_per_block, rel=0.1)
+    assert max(steps) == pytest.approx(session.timing.signal_s_per_frame, rel=0.1)
 
 
 def test_simulated_drone_stays_near_the_sensor():

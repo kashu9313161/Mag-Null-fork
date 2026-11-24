@@ -1,30 +1,45 @@
-"""FastAPI app: REST /health and /config, WebSocket /ws/live.
+"""FastAPI app: REST /health, /config, /source, /coverage; WebSocket /ws/live.
 
 One background task produces frames at `frame_rate_hz` and fans them out to
 every connected client through a small per-client queue. A slow client drops
 its oldest frames instead of slowing everyone else down.
+
+The source (simulator, RTL-SDR or a replay file) can be switched at runtime
+with POST /source. If a source cannot be opened, or fails while running (dongle
+unplugged), the error is reported in GET /source and the stream falls back to
+the simulator rather than crashing. Everything here is RECEIVE ONLY.
 
 Run:  uvicorn magnull.api.app:app --reload --port 8765
 """
 
 import asyncio
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 
-from magnull.api.live import LiveConfig, LiveSession
-from magnull.api.schemas import Config, Frame
+from magnull.api.live import LiveConfig, LiveSession, open_source
+from magnull.api.schemas import Config, Frame, SourceSpec, SourceStatus, TuneRequest
+from magnull.geo.propagation import LinkBudget, coverage_estimate
+from magnull.sources.base import SourceError, SourceUnavailable
+from magnull.sources.rtlsdr_source import PRESETS
+
+RATIO_WINDOW_S = 5.0
 
 
 class Broadcaster:
     """Runs the live session on a fixed tick and copies each frame to all clients."""
 
-    def __init__(self, session: LiveSession, rate_hz: float):
+    def __init__(self, cfg: LiveConfig, session: LiveSession):
+        self.cfg = cfg
         self.session = session
-        self.period = 1.0 / rate_hz
+        self.period = 1.0 / cfg.frame_rate_hz
         self.clients: set[asyncio.Queue] = set()
         self.frames_sent = 0
+        self.last_error: str | None = None
+        self._lock = asyncio.Lock()           # one session swap or frame at a time
+        self._history: deque[tuple[float, float]] = deque()   # (wall time, stream t_s)
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=5)
@@ -34,19 +49,73 @@ class Broadcaster:
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self.clients.discard(q)
 
+    @property
+    def time_ratio(self) -> float | None:
+        """Signal seconds streamed per wall second over the last RATIO_WINDOW_S.
+
+        1.0 = real time. The simulator shows ~0.025 (40x slow motion). An RTL-SDR
+        below 1.0 means the pipeline could not keep up and blocks were dropped.
+        """
+        h = self._history
+        if len(h) < 5 or h[-1][0] - h[0][0] < 1.0:
+            return None
+        return round((h[-1][1] - h[0][1]) / (h[-1][0] - h[0][0]), 4)
+
+    async def replace(self, session: LiveSession) -> None:
+        """Swap in a new session; close the old one off the event loop."""
+        async with self._lock:
+            old, self.session = self.session, session
+            self._history.clear()
+        await asyncio.to_thread(old.close)
+
+    async def _fallback(self, error: Exception) -> None:
+        self.last_error = f"{type(error).__name__}: {error} -- fell back to the simulator"
+        sim = await asyncio.to_thread(
+            lambda: LiveSession(self.cfg, open_source(SourceSpec(kind="simulator"), self.cfg),
+                                config_id=self.session.config_id + 1))
+        await self.replace(sim)
+
     async def run(self) -> None:
         start = time.monotonic()
         next_tick = start
         while True:
-            frame: Frame = await asyncio.to_thread(self.session.next_frame,
-                                                   time.monotonic() - start)
+            try:
+                async with self._lock:
+                    session = self.session
+                    frame: Frame = await asyncio.to_thread(session.next_frame,
+                                                           time.monotonic() - start)
+            except SourceError as e:
+                await self._fallback(e)
+                next_tick = time.monotonic()
+                continue
+            now = time.monotonic()
+            self._history.append((now, frame.t_s))
+            while self._history and now - self._history[0][0] > RATIO_WINDOW_S:
+                self._history.popleft()
             for q in self.clients:
                 if q.full():
                     q.get_nowait()              # drop the oldest frame for slow clients
                 q.put_nowait(frame)
             self.frames_sent += 1
-            next_tick += self.period
+            next_tick = max(next_tick + self.period, now - self.period)   # no burst catch-up
             await asyncio.sleep(max(0.0, next_tick - time.monotonic()))
+
+    def status(self) -> SourceStatus:
+        src = self.session.source
+        lim = src.limits
+        return SourceStatus(
+            kind=src.kind, description=src.describe(), realtime=src.realtime,
+            sample_rate_hz=src.sample_rate_hz, centre_freq_hz=src.centre_freq_hz,
+            gain_db=src.gain_db, tunable=lim is not None,
+            min_freq_hz=lim.min_freq_hz if lim else None,
+            max_freq_hz=lim.max_freq_hz if lim else None,
+            gains_db=list(lim.gains_db) if lim else [], limits_note=lim.note if lim else "",
+            time_ratio=self.time_ratio, dropped_blocks=self.session.dropped_blocks,
+            last_error=self.last_error, presets=PRESETS)
+
+
+def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int) -> LiveSession:
+    return LiveSession(cfg, open_source(spec, cfg), config_id=config_id)
 
 
 def create_app(cfg: LiveConfig | None = None) -> FastAPI:
@@ -54,30 +123,113 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        session = LiveSession(cfg)
-        app.state.broadcaster = Broadcaster(session, cfg.frame_rate_hz)
+        error = None
+        try:
+            session = start_session(cfg, cfg.startup, 0)
+        except SourceError as e:              # e.g. MAGNULL_SOURCE=rtlsdr, no dongle
+            error = f"{e} -- started with the simulator instead"
+            session = start_session(cfg, SourceSpec(kind="simulator"), 0)
+        app.state.broadcaster = Broadcaster(cfg, session)
+        app.state.broadcaster.last_error = error
         task = asyncio.create_task(app.state.broadcaster.run())
         try:
             yield
         finally:
             task.cancel()
-            session.close()
+            app.state.broadcaster.session.close()
 
     app = FastAPI(title="MAG_NULL", lifespan=lifespan)
 
+    def broadcaster() -> Broadcaster:
+        return app.state.broadcaster
+
     @app.get("/health")
     def health() -> dict:
-        b: Broadcaster = app.state.broadcaster
-        return {"status": "ok", "frames_produced": b.frames_sent, "clients": len(b.clients)}
+        b = broadcaster()
+        return {"status": "ok", "frames_produced": b.frames_sent, "clients": len(b.clients),
+                "source": b.session.source.kind, "last_error": b.last_error}
 
     @app.get("/config", response_model=Config)
     def config() -> Config:
-        return cfg.public()
+        b = broadcaster()
+        return b.session.public_config(b.time_ratio)
+
+    @app.get("/source", response_model=SourceStatus)
+    def source_status() -> SourceStatus:
+        return broadcaster().status()
+
+    @app.post("/source", response_model=SourceStatus)
+    async def select_source(spec: SourceSpec) -> SourceStatus:
+        """Switch the IQ source. 503 if it cannot be opened (the old one keeps running)."""
+        b = broadcaster()
+        if b.session.source.kind == "rtlsdr" and spec.kind == "rtlsdr":
+            # The dongle is single-user: release it before reopening with new settings.
+            await b.replace(start_session(cfg, SourceSpec(kind="simulator"),
+                                          b.session.config_id + 1))
+        try:
+            session = await asyncio.to_thread(start_session, cfg, spec, b.session.config_id + 1)
+        except SourceUnavailable as e:
+            b.last_error = str(e)
+            raise HTTPException(503, detail=str(e)) from e
+        except SourceError as e:
+            b.last_error = str(e)
+            raise HTTPException(422, detail=str(e)) from e
+        b.last_error = None
+        await b.replace(session)
+        return b.status()
+
+    @app.post("/source/tune", response_model=SourceStatus)
+    def tune(req: TuneRequest) -> SourceStatus:
+        """Set centre frequency and/or gain on a tunable (RTL-SDR) source."""
+        b = broadcaster()
+        src = b.session.source
+        if src.limits is None:
+            raise HTTPException(409, detail=f"{src.kind} source is not tunable")
+        try:
+            if req.centre_freq_hz is not None:
+                src.tune(req.centre_freq_hz)
+            if req.auto_gain:
+                src.set_gain(None)
+            elif req.gain_db is not None:
+                src.set_gain(req.gain_db)
+        except SourceError as e:
+            raise HTTPException(422, detail=str(e)) from e
+        return b.status()
+
+    @app.get("/coverage")
+    def coverage(
+        freq_hz: float | None = Query(None, gt=0, description="Default: tuned frequency, "
+                                      "or 868 MHz for the simulator"),
+        emitter_eirp_dbm: float = Query(LinkBudget.emitter_eirp_dbm),
+        emitter_bandwidth_hz: float = Query(LinkBudget.emitter_bandwidth_hz, gt=0),
+        emitter_height_m: float = Query(LinkBudget.emitter_height_m, ge=0),
+        rx_antenna_gain_dbi: float = Query(LinkBudget.rx_antenna_gain_dbi),
+        rx_height_m: float = Query(LinkBudget.rx_height_m, ge=0),
+        noise_figure_db: float = Query(LinkBudget.noise_figure_db, ge=0),
+        required_snr_db: float = Query(LinkBudget.required_snr_db),
+        misc_losses_db: float = Query(LinkBudget.misc_losses_db, ge=0),
+        reference_m: float = Query(6000.0, gt=0),
+    ) -> dict:
+        """Free-space detection-range ESTIMATE around the sensor for an ASSUMED emitter.
+
+        No terrain, buildings or foliage; all defaults illustrative. Not an emitter
+        map: a single receiver cannot locate transmitters (that is Phase 7).
+        """
+        b = broadcaster()
+        if freq_hz is None:
+            freq_hz = b.session.source.centre_freq_hz or LinkBudget.freq_hz
+        budget = LinkBudget(freq_hz=freq_hz, emitter_eirp_dbm=emitter_eirp_dbm,
+                            emitter_bandwidth_hz=emitter_bandwidth_hz,
+                            emitter_height_m=emitter_height_m,
+                            rx_antenna_gain_dbi=rx_antenna_gain_dbi, rx_height_m=rx_height_m,
+                            noise_figure_db=noise_figure_db, required_snr_db=required_snr_db,
+                            misc_losses_db=misc_losses_db)
+        return {"site": cfg.site.model_dump(), **coverage_estimate(budget, reference_m)}
 
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:
         await ws.accept()
-        b: Broadcaster = app.state.broadcaster
+        b = broadcaster()
         q = b.subscribe()
         try:
             while True:
