@@ -3,8 +3,9 @@ import type { Burst, Config, Frame, LinkStatus } from "./types";
 
 const MAX_BURSTS = 40;
 
-/** Connects to /ws/live (via the Vite proxy), reconnecting with backoff,
- *  and fetches /config once the link is up. */
+/** Connects to /ws/live (via the Vite proxy), reconnecting with backoff.
+ *  Fetches /config when the link comes up and again whenever a frame carries a
+ *  new config_id (the backend switched source: new sample rate / axes). */
 export function useLive() {
   const [config, setConfig] = useState<Config | null>(null);
   const [status, setStatus] = useState<LinkStatus>("connecting");
@@ -17,7 +18,17 @@ export function useLive() {
     let timer: number | undefined;
     let attempts = 0;
     let stopped = false;
+    let configId = -1; // config_id of the config we hold (or are fetching)
     const arrivals: number[] = [];
+
+    const loadConfig = () =>
+      fetch("/config")
+        .then((r) => r.json())
+        .then((c: Config) => {
+          configId = c.config_id;
+          setConfig(c);
+        })
+        .catch(() => undefined);
 
     const connect = () => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -25,10 +36,7 @@ export function useLive() {
       ws.onopen = () => {
         attempts = 0;
         setStatus("live");
-        fetch("/config")
-          .then((r) => r.json())
-          .then(setConfig)
-          .catch(() => undefined);
+        loadConfig();
       };
       ws.onmessage = (event) => {
         const f: Frame = JSON.parse(event.data);
@@ -36,9 +44,16 @@ export function useLive() {
         arrivals.push(now);
         while (arrivals.length && now - arrivals[0] > 2000) arrivals.shift();
         setFps(arrivals.length / 2);
+        if (f.config_id !== configId) {
+          configId = f.config_id; // fetch once, not once per frame
+          setBursts([]);
+          loadConfig();
+        }
         setFrame(f);
         if (f.bursts.length) {
-          setBursts((prev) => [...f.bursts.slice().reverse(), ...prev].slice(0, MAX_BURSTS));
+          // Store absolute RF (offset + this frame's tuning) so a retune can't relabel history.
+          const abs = f.bursts.map((b) => ({ ...b, freq_hz: b.freq_hz + f.centre_freq_hz }));
+          setBursts((prev) => [...abs.reverse(), ...prev].slice(0, MAX_BURSTS));
         }
       };
       ws.onclose = () => {
@@ -58,5 +73,7 @@ export function useLive() {
     };
   }, []);
 
-  return { config, status, frame, bursts, fps };
+  // Frames drawn against a config from another source would be mis-scaled.
+  const matched = frame && config && frame.config_id === config.config_id ? frame : null;
+  return { config, status, frame: matched, bursts, fps };
 }

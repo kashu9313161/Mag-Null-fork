@@ -5,7 +5,9 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 // Cesium loads web workers, images and CSS at runtime from CESIUM_BASE_URL,
 // so its prebuilt static folders are copied into the served site as /cesium.
 const cesiumSource = "node_modules/cesium/Build/Cesium";
-const API = "127.0.0.1:8765"; // where `uvicorn magnull.api.app:app --port 8765` listens
+// Where `uvicorn magnull.api.app:app --port 8765` listens; MAGNULL_API overrides it.
+declare const process: { env: Record<string, string | undefined> }; // Node global, untyped here
+const API = process.env.MAGNULL_API ?? "127.0.0.1:8765";
 
 export default defineConfig({
   plugins: [
@@ -24,6 +26,8 @@ export default defineConfig({
       "/ws": { target: `ws://${API}`, ws: true },
       "/config": `http://${API}`,
       "/health": `http://${API}`,
+      "/source": `http://${API}`,
+      "/coverage": `http://${API}`,
     },
   },
 });

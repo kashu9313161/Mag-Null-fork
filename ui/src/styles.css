@@ -48,6 +48,36 @@ body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); }
 }
 .tag { display: inline-block; margin-right: 8px; padding: 1px 6px; font: 600 11px var(--mono); letter-spacing: 0.06em; }
 .tag-amber { color: #000; background: var(--amber); }
+.tag-cyan { color: #000; background: #7dd3e8; }
+
+.brand { display: flex; align-items: flex-end; gap: 28px; }
+.tabs { display: flex; gap: 2px; }
+.tabs button, .seg button, .presets button, .controls button {
+  font: 500 12px var(--mono); color: var(--muted); background: transparent;
+  border: 1px solid var(--rule); padding: 5px 10px; cursor: pointer;
+}
+.tabs button.on, .seg button.on { color: #000; background: var(--ink); border-color: var(--ink); }
+.tabs button:hover:not(.on), .seg button:hover:not(.on), .presets button:hover, .controls button:hover { color: var(--ink); }
+button:disabled { opacity: 0.5; cursor: wait; }
+
+.panels.scroll { overflow-y: auto; }
+.seg { display: flex; gap: 2px; margin: 8px 0; }
+.seg button { flex: 1; }
+.kv { display: grid; grid-template-columns: 112px 1fr; gap: 2px 10px; margin: 6px 0; font: 12px var(--mono); }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.warn { margin: 6px 0; padding: 6px 8px; font-size: 12px; color: var(--warn); border: 1px solid #5a4510; background: #1d1708; }
+.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 8px 0; }
+.controls.grid { display: grid; grid-template-columns: 1fr 1fr; }
+.controls label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+.controls input, .controls select {
+  width: 100%; min-width: 90px; font: 12px var(--mono); color: var(--ink); background: var(--bg);
+  border: 1px solid var(--rule); padding: 4px 6px;
+}
+.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 6px 0; }
+.presets button { display: flex; justify-content: space-between; text-align: left; }
+.presets button span { color: var(--muted); }
+.replay summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 
 .panels { display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); }
 .panels section { padding: 12px 16px 14px; border-bottom: 1px solid var(--rule); }

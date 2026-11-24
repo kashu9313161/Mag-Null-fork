@@ -4,6 +4,20 @@ import { median, useCanvasSize } from "./canvas";
 
 const SPAN_DB = 40; // vertical range shown above (floor - 5 dB)
 
+/** A round grid step giving about `target` divisions of `span` (Hz). */
+export function niceStep(span: number, target = 8): number {
+  const raw = span / target;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const m = [1, 2, 2.5, 5, 10].find((k) => k * mag >= raw - 1e-9) ?? 10;
+  return m * mag;
+}
+
+/** Axis label in MHz: absolute RF if the receiver is tuned (centre > 0), else offset. */
+export function freqLabel(offsetHz: number, centreHz: number, step: number): string {
+  const decimals = Math.min(3, Math.max(0, Math.ceil(-Math.log10(step / 1e6) - 1e-9)));
+  return ((centreHz + offsetHz) / 1e6).toFixed(decimals);
+}
+
 /** Live spectrum: this frame's power (amber) over the noise floor (grey). */
 export function Spectrum({ config, frame }: { config: Config | null; frame: Frame | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -27,13 +41,22 @@ export function Spectrum({ config, frame }: { config: Config | null; frame: Fram
     ctx.strokeStyle = "#24231f";
     ctx.lineWidth = 1;
 
-    // Frequency grid every 2.5 MHz, power grid every 10 dB.
+    // Frequency grid on round frequencies (~8 lines across the band), labelled on
+    // every other line; power grid every 10 dB. Labels are absolute MHz when tuned.
     const fHalf = config.sample_rate_hz / 2;
-    for (let f = -fHalf; f <= fHalf + 1; f += 2.5e6) {
+    const step = niceStep(config.sample_rate_hz);
+    const centre = frame.centre_freq_hz;
+    const kFirst = Math.ceil((centre - fHalf) / step);
+    for (let k = kFirst; k * step - centre <= fHalf + 1; k++) {
+      const f = k * step - centre; // offset of this round frequency
       const i = (f - config.freq_start_hz) / config.freq_step_hz;
       const gx = x(Math.min(Math.max(i, 0), frame.spectrum_db.length - 1));
       ctx.beginPath(); ctx.moveTo(gx, pad.t); ctx.lineTo(gx, pad.t + ph); ctx.stroke();
-      if (Math.abs(f) % 5e6 < 1) ctx.fillText(`${f / 1e6}`, gx - 6, h - 6);
+      if (k % 2 === 0) {
+        const text = freqLabel(f, centre, step * 2);
+        const tw = ctx.measureText(text).width;
+        ctx.fillText(text, Math.min(Math.max(gx - tw / 2, pad.l), w - tw - 2), h - 6);
+      }
     }
     for (let d = 0; d <= SPAN_DB; d += 10) {
       const gy = y(lo + d);
