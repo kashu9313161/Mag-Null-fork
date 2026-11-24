@@ -29,6 +29,8 @@ must be able to explain every module in an interview. Clarity beats cleverness.
 9. **Awareness system only.** No transmit or jamming code, no weapon-style UI
    (no reticles or targeting language), never decode DJI DroneID payloads. Passive
    geolocation estimates (TDoA/AoA) are allowed and must always display uncertainty.
+10. **Compute first, display second.** The UI never shows simulator state as if the
+    pipeline computed it; only `magnull/eval/` and tests may read ground truth.
 
 ## Environment
 - Windows 11, PowerShell, Python 3.13, venv at `.venv`, package installed with `pip install -e .`
@@ -49,7 +51,8 @@ magnull/
   sources/    signal sources behind one interface: simulator, file replay, RTL-SDR (done)
   dsp/        spectrum, spectrogram + noise floor, detect (CFAR, bursts), features (all done)
   ml/         datasets, training, grouped evaluation, inference (ONNX)
-  tracking/   contacts, Kalman filter, RF-silence state machine, swarm score
+  tracking/   contacts from bursts: association, lifecycle, hop profile, alerts
+  eval/       simulator-only evaluation: contacts vs ground truth (only reader of truth)
   geo/        geolocation (TDoA/AoA, simulated network), propagation & coverage (FSPL done)
   api/        FastAPI + WebSocket (done)
 ui/           React + TypeScript + CesiumJS operator console (separate npm project)
@@ -62,11 +65,13 @@ tests/  scripts/  docs/
 - [x] P3 CFAR detection, burst segmentation, feature extraction, realistic burst bandwidth, interferer generators — `magnull/dsp/detect.py`, `magnull/dsp/features.py`
 - [x] P4 Vertical slice: FastAPI WebSocket stream + React/Cesium globe + live spectrum/waterfall — `magnull/api/`, `ui/`
 - [x] P4.5 Live RF: source interface + replay + RTL-SDR (receive only), switchable/tunable via REST, measured time ratio, free-space coverage estimate + 6 km ring, "Live RF" console tab — `magnull/sources/`, `magnull/geo/propagation.py`
-- [ ] P5 ML: public datasets, baseline + CNN, grouped evaluation, calibration, unknown/OOD class
-- [ ] P6 Tracking: contacts, Kalman, RF-silence (terminal-guidance) watchdog, swarm score
-- [ ] P7 Geolocation: simulated multi-sensor TDoA/AoA with uncertainty ellipsoids
-- [ ] P8 Propagation & coverage: FSPL, SRTM terrain masking, Fresnel, ITU diffraction, 3D coverage volumes
-- [ ] P9 Console depth: replay, history, health, alerts
-- [ ] P10 Ship: README, architecture diagram, requirements & model card, demo video
+Plan from P5 onward: `docs/PLAN.md` (supersedes the old P5-P10 list).
+- [ ] P5 Contacts from RF: demo scene, wideband detection fix, association + lifecycle, hop profile, alerts, eval module, contacts API
+- [ ] P6 Operator console: contacts rail, inspector, per-contact RF views, alerts strip, evaluation overlay
+- [ ] P7 Workflow, history, evidence: risk score, alert rules, operator workflow, SQLite, SigMF evidence, replay
+- [ ] P8 ML classification: public datasets, baseline + CNN, ONNX, grouped evaluation, calibration, unknown/OOD
+- [ ] P9 Multi-sensor geolocation (simulated network): TDoA/AoA, EKF, uncertainty ellipses, zones
+- [ ] P10 Terrain-aware coverage: SRTM, viewshed, Fresnel, ITU diffraction
+- [ ] P11 Ship: README with real metrics, architecture diagram, requirements, model card, demo video
 
 Update this checklist when a phase is completed.
