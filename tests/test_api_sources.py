@@ -95,7 +95,7 @@ def test_switch_to_replay_streams_real_time_frames_without_sim_truth(client):
         frames = [Frame.model_validate_json(ws.receive_text()) for _ in range(12)]
     frames = [f for f in frames if f.config_id == cfg["config_id"]]
     assert frames, "no frames from the replay session"
-    assert all(f.sim_truth_position is None for f in frames)      # real RF: no simulated drone
+    assert all(f.sim_truth_tracks is None and f.eval is None for f in frames)  # real RF: no truth
     assert all(f.centre_freq_hz == 433.92e6 for f in frames)
     assert sum(len(f.bursts) for f in frames) > 0
 
@@ -172,7 +172,7 @@ def test_replay_session_timing_is_real_time(data_dir):
         f = session.next_frame(0.0)
     finally:
         session.close()
-    assert f.sim_truth_position is None and f.centre_freq_hz == 0.0
+    assert f.sim_truth_tracks is None and f.eval is None and f.centre_freq_hz == 0.0
 
 
 def test_startup_falls_back_when_rtlsdr_is_missing(monkeypatch, data_dir):

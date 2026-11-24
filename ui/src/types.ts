@@ -41,9 +41,135 @@ export interface Frame {
   spectrum_db: number[];
   noise_floor_db: number[];
   bursts: Burst[];
-  /** SIMULATED drone position: simulator ground truth for display, not an estimate.
+  /** Active contacts at the end of this frame (computed by the RF pipeline). */
+  contacts: ContactSnapshot[];
+  /** Alerts raised during this frame. */
+  alerts: Alert[];
+  /** SIMULATOR ONLY: evaluation of contacts against ground truth. Not RF output. */
+  eval: EvalMatch[] | null;
+  /** SIMULATOR ONLY: true emitter positions. SIMULATION TRUTH — NOT RF GEOLOCATION.
    *  Null whenever the source is real or recorded RF. */
-  sim_truth_position: Site | null;
+  sim_truth_tracks: TruthTrack[] | null;
+}
+
+// ---- P5 shared models (docs/PLAN.md section 3)
+
+export type ContactState = "TENTATIVE" | "CONFIRMED" | "QUIET" | "LOST";
+export type WaveformType =
+  | "narrowband_hopper"
+  | "wideband_ofdm"
+  | "fixed_carrier"
+  | "swept_interferer"
+  | "unknown";
+
+export interface Uncertainty {
+  semi_major_m: number | null;
+  semi_minor_m: number | null;
+  orientation_deg: number | null;
+  covariance_enu: number[][] | null;
+}
+
+export interface Location {
+  lat: number;
+  lon: number;
+  alt_m: number;
+  provenance: "simulated_truth" | "multi_sensor_estimate";
+  uncertainty: Uncertainty | null;
+}
+
+export interface RfEvidence {
+  centre_hz: number;
+  span_hz: number;
+  median_bandwidth_hz: number;
+  snr_now_db: number;
+  snr_median_db: number;
+  snr_peak_db: number;
+  /** [burst start s, peak power dB] */
+  power_series: [number, number][];
+  recent_burst_count: number;
+}
+
+/** When insufficient_evidence is true every measured value is null. */
+export interface HopProfile {
+  insufficient_evidence: boolean;
+  n_bursts: number;
+  min_bursts: number;
+  channel_sequence_hz: number[] | null;
+  active_channels: number | null;
+  /** [channel centre Hz, share of bursts] */
+  channel_occupancy: [number, number][] | null;
+  hop_interval_s: number | null;
+  jitter_s: number | null;
+  dwell_s: number | null;
+  duty_cycle: number | null;
+  stability: number | null;
+  method: string | null;
+  confidence: number | null;
+}
+
+export interface ContactSnapshot {
+  id: string;
+  state: ContactState;
+  first_heard_s: number;
+  last_heard_s: number;
+  n_bursts: number;
+  waveform_type: WaveformType;
+  waveform_reason: string;
+  rf: RfEvidence;
+  hop_profile: HopProfile;
+  classification: Record<string, unknown> | null;
+  location: Location | null;
+  risk: Record<string, unknown> | null;
+  operator: Record<string, unknown> | null;
+  /** Why each unavailable field is unavailable. */
+  unavailable: Record<string, string>;
+}
+
+export interface Alert {
+  t_s: number;
+  contact_id: string;
+  type: "new_confirmed" | "contact_quiet" | "contact_lost" | "hop_profile_change";
+  severity: "info" | "warning";
+  reason: string;
+}
+
+export interface EvalMatch {
+  contact_id: string;
+  truth_emitter_id: string | null;
+  truth_kind: string | null;
+  n_labelled: number;
+  n_unlabelled: number;
+  purity: number | null;
+  completeness: number | null;
+  measured_hop_interval_s: number | null;
+  true_hop_interval_s: number | null;
+  hop_interval_error: number | null;
+  measured_bandwidth_hz: number;
+  true_bandwidth_hz: number | null;
+  measured_centre_hz: number;
+  true_centre_hz: number | null;
+}
+
+export interface TruthTrack {
+  emitter_id: string;
+  position: Location;
+}
+
+export interface ContactBurst {
+  start_s: number;
+  end_s: number;
+  freq_hz: number;
+  bandwidth_hz: number;
+  snr_db: number;
+  peak_power_db: number;
+}
+
+export interface ContactDetail {
+  contact: ContactSnapshot;
+  bursts: ContactBurst[];
+  channel_histogram: [number, number][];
+  hop_interval_histogram: [number, number][];
+  power_series: [number, number][];
 }
 
 export type LinkStatus = "connecting" | "live" | "reconnecting";

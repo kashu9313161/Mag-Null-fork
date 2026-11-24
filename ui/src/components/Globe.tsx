@@ -14,7 +14,7 @@ interface Props {
   coverage?: Coverage | null;
 }
 
-/** 3D globe: sensor site, the SIMULATED drone with a short trail (simulator
+/** 3D globe: sensor site, SIMULATION-TRUTH emitter markers with short trails (simulator
  *  source only), and optionally a computed coverage estimate with a 6 km ring.
  *  No ion token -> OpenStreetMap imagery on the plain ellipsoid.
  *  Token set     -> Cesium World Terrain + OSM 3D buildings. */
@@ -22,8 +22,8 @@ export function Globe({ config, frame, coverage = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const groundRef = useRef(0); // terrain height at the site (0 on the ellipsoid)
-  const trail = useRef<Cesium.Cartesian3[]>([]);
-  const drone = useRef<Cesium.Entity | null>(null);
+  type TruthMarker = { entity: Cesium.Entity; line: Cesium.Entity; trail: Cesium.Cartesian3[] };
+  const truth = useRef(new Map<string, TruthMarker>()); // simulator-truth markers per emitter
   const overlay = useRef<Cesium.CustomDataSource | null>(null); // coverage, survives removeAll()
   const fittedRange = useRef(0);
 
@@ -75,12 +75,12 @@ export function Globe({ config, frame, coverage = null }: Props) {
       viewerRef.current = null;
       overlay.current = null;
       fittedRange.current = 0;
-      drone.current = null;
-      trail.current = [];
+      truth.current.clear();
+
     };
   }, []);
 
-  // Place the sensor and the drone entities once the site is known.
+  // Place the sensor once the site is known.
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || !config) return;
@@ -91,7 +91,7 @@ export function Globe({ config, frame, coverage = null }: Props) {
       if (cancelled || viewer.isDestroyed()) return;
       groundRef.current = ground;
       viewer.entities.removeAll();
-      trail.current = [];
+
 
       viewer.entities.add({
         position: Cesium.Cartesian3.fromDegrees(lon, lat, ground),
@@ -107,27 +107,7 @@ export function Globe({ config, frame, coverage = null }: Props) {
         },
       });
 
-      const amber = Cesium.Color.fromCssColorString("#f5a524");
-      drone.current = viewer.entities.add({
-        position: new Cesium.ConstantPositionProperty(Cesium.Cartesian3.fromDegrees(lon, lat, ground)),
-        point: { pixelSize: 11, color: amber, outlineColor: Cesium.Color.BLACK, outlineWidth: 2 },
-        label: {
-          text: "SIMULATED DRONE\nsim truth — not an estimate",
-          font: "600 12px 'IBM Plex Mono', ui-monospace, monospace",
-          fillColor: amber,
-          showBackground: true,
-          backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
-          pixelOffset: new Cesium.Cartesian2(0, -26),
-          verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        },
-      });
-      viewer.entities.add({
-        polyline: {
-          positions: new Cesium.CallbackProperty(() => trail.current, false),
-          width: 2,
-          material: amber.withAlpha(0.6),
-        },
-      });
+      truth.current.clear(); // truth markers are created lazily per emitter
 
       // Keep the coverage framing if an estimate is on screen (source switch on Live RF).
       if (fittedRange.current > 0) return;
@@ -153,19 +133,50 @@ export function Globe({ config, frame, coverage = null }: Props) {
     };
   }, [config]);
 
-  // Move the drone on every frame (hidden when the source is real or recorded RF).
+  // Move the simulator-truth markers on every frame (none for real or recorded RF).
+  // These are SIMULATION TRUTH from magnull.eval, never an RF position estimate.
   useEffect(() => {
-    if (!frame || !config || !drone.current) return;
-    const p = frame.sim_truth_position;
-    drone.current.show = p !== null;
-    if (!p) {
-      trail.current = [];
-      return;
+    const viewer = viewerRef.current;
+    if (!viewer || !frame || !config) return;
+    const tracks = frame.sim_truth_tracks ?? [];
+    const seen = new Set<string>();
+    const amber = Cesium.Color.fromCssColorString("#f5a524");
+    for (const t of tracks) {
+      seen.add(t.emitter_id);
+      const p = t.position;
+      const pos = Cesium.Cartesian3.fromDegrees(p.lon, p.lat, groundRef.current + (p.alt_m - config.site.alt_m));
+      let m = truth.current.get(t.emitter_id);
+      if (!m) {
+        const trailPts: Cesium.Cartesian3[] = [];
+        const entity = viewer.entities.add({
+          position: new Cesium.ConstantPositionProperty(pos),
+          point: { pixelSize: 10, color: amber, outlineColor: Cesium.Color.BLACK, outlineWidth: 2 },
+          label: {
+            text: `SIM TRUTH · ${t.emitter_id}\nnot an RF estimate`,
+            font: "600 11px 'IBM Plex Mono', ui-monospace, monospace",
+            fillColor: amber,
+            showBackground: true,
+            backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
+            pixelOffset: new Cesium.Cartesian2(0, -24),
+            verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          },
+        });
+        const line = viewer.entities.add({
+          polyline: { positions: new Cesium.CallbackProperty(() => m!.trail, false), width: 2, material: amber.withAlpha(0.5) },
+        });
+        m = { entity, line, trail: trailPts };
+        truth.current.set(t.emitter_id, m);
+      }
+      (m.entity.position as Cesium.ConstantPositionProperty).setValue(pos);
+      m.trail = [...m.trail, pos].slice(-TRAIL_POINTS);
+      m.entity.show = m.line.show = true;
     }
-    const height = groundRef.current + (p.alt_m - config.site.alt_m);
-    const pos = Cesium.Cartesian3.fromDegrees(p.lon, p.lat, height);
-    (drone.current.position as Cesium.ConstantPositionProperty).setValue(pos);
-    trail.current = [...trail.current, pos].slice(-TRAIL_POINTS);
+    for (const [id, m] of truth.current) {
+      if (!seen.has(id)) {
+        m.entity.show = m.line.show = false;
+        m.trail = [];
+      }
+    }
   }, [frame, config]);
 
   // Coverage estimate: soft filled area out to the computed range, plus a dashed
@@ -234,7 +245,7 @@ range ≈ ${(coverage.range_m / 1000).toFixed(1)} km (${coverage.limited_by})`,
     }
   }, [coverage]);
 
-  const simulated = frame?.sim_truth_position != null;
+  const simulated = (frame?.sim_truth_tracks?.length ?? 0) > 0;
   return (
     <div className="globe">
       <div ref={host} className="globe-canvas" />
@@ -249,8 +260,9 @@ range ≈ ${(coverage.range_m / 1000).toFixed(1)} km (${coverage.limited_by})`,
         ) : simulated ? (
           <>
             <span className="tag tag-amber">SIMULATED</span>
-            Drone track is simulator ground truth shown for orientation. It is not detected
-            or located by the RF pipeline (geolocation arrives in a later phase).
+            Amber markers are simulation truth (where the simulator placed each emitter),
+            shown for orientation. They are not RF geolocation: one receiver cannot locate
+            emitters (multi-sensor geolocation is a later phase).
           </>
         ) : (
           <>

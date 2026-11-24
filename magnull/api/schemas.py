@@ -53,6 +53,132 @@ class Position(BaseModel):
     alt_m: float
 
 
+# ---------------------------------------------------------------- P5 shared models
+# Mirrored in ui/src/types.ts. See docs/PLAN.md section 3.
+
+ContactState = Literal["TENTATIVE", "CONFIRMED", "QUIET", "LOST"]
+WaveformType = Literal["narrowband_hopper", "wideband_ofdm", "fixed_carrier",
+                       "swept_interferer", "unknown"]
+
+
+class Uncertainty(BaseModel):
+    """Position uncertainty: an ellipse (metres, degrees from north) or a covariance."""
+    semi_major_m: float | None = None
+    semi_minor_m: float | None = None
+    orientation_deg: float | None = None
+    covariance_enu: list[list[float]] | None = None
+
+
+class Location(BaseModel):
+    lat: float
+    lon: float
+    alt_m: float
+    provenance: Literal["simulated_truth", "multi_sensor_estimate"] = Field(
+        description="simulated_truth = simulator ground truth (evaluation only), "
+                    "multi_sensor_estimate = computed by geolocation (P9)")
+    uncertainty: Uncertainty | None = None
+
+
+class RfEvidence(BaseModel):
+    """Measured RF parameters of a contact, all from its own detected bursts."""
+    centre_hz: float
+    span_hz: float
+    median_bandwidth_hz: float
+    snr_now_db: float
+    snr_median_db: float
+    snr_peak_db: float
+    power_series: list[list[float]] = Field(description="[burst start s, peak power dB]")
+    recent_burst_count: int = Field(description="Bursts in the last 1 s of stream time")
+
+
+class HopProfile(BaseModel):
+    """Measured hop pattern. Below the evidence threshold every value is null and
+    insufficient_evidence is true."""
+    insufficient_evidence: bool
+    n_bursts: int
+    min_bursts: int
+    channel_sequence_hz: list[float] | None
+    active_channels: int | None
+    channel_occupancy: list[list[float]] | None = Field(
+        description="[channel centre Hz, share of bursts]")
+    hop_interval_s: float | None
+    jitter_s: float | None
+    dwell_s: float | None
+    duty_cycle: float | None
+    stability: float | None
+    method: str | None
+    confidence: float | None
+
+
+class ContactSnapshot(BaseModel):
+    id: str = Field(description="C-0001 ...; never reused")
+    state: ContactState
+    first_heard_s: float
+    last_heard_s: float
+    n_bursts: int
+    waveform_type: WaveformType = Field(description="From measured features only")
+    waveform_reason: str
+    rf: RfEvidence
+    hop_profile: HopProfile
+    classification: dict | None = Field(None, description="null until ML (P8)")
+    location: Location | None = Field(None, description="null until geolocation (P9)")
+    risk: dict | None = Field(None, description="null until P7")
+    operator: dict | None = Field(None, description="null until P7")
+    unavailable: dict[str, str] = Field(description="Why each missing field is missing")
+
+
+class Alert(BaseModel):
+    t_s: float
+    contact_id: str
+    type: Literal["new_confirmed", "contact_quiet", "contact_lost", "hop_profile_change"]
+    severity: Literal["info", "warning"]
+    reason: str
+
+
+class EvalMatch(BaseModel):
+    """SIMULATOR-ONLY evaluation: a contact compared with the true emitter it
+    matches. Produced by magnull.eval, never by the RF pipeline."""
+    contact_id: str
+    truth_emitter_id: str | None
+    truth_kind: str | None
+    n_labelled: int
+    n_unlabelled: int
+    purity: float | None
+    completeness: float | None
+    measured_hop_interval_s: float | None
+    true_hop_interval_s: float | None
+    hop_interval_error: float | None = Field(description="|measured - true| / true")
+    measured_bandwidth_hz: float
+    true_bandwidth_hz: float | None
+    measured_centre_hz: float
+    true_centre_hz: float | None
+
+
+class TruthTrack(BaseModel):
+    """SIMULATION TRUTH: where the simulator placed an emitter. Not RF geolocation."""
+    emitter_id: str
+    position: Location
+
+
+class ContactBurst(BaseModel):
+    start_s: float
+    end_s: float
+    freq_hz: float
+    bandwidth_hz: float
+    snr_db: float
+    peak_power_db: float
+
+
+class ContactDetail(BaseModel):
+    """GET /contacts/{id}: the snapshot plus the burst evidence behind it."""
+    contact: ContactSnapshot
+    bursts: list[ContactBurst] = Field(description="Bursts from the last 30 s of stream time")
+    channel_histogram: list[list[float]] = Field(description="[channel centre Hz, burst count]")
+    hop_interval_histogram: list[list[float]] = Field(
+        description="[bin centre s, count] of start-to-start gaps")
+    power_series: list[list[float]] = Field(description="[burst start s, peak power dB]")
+
+
 class Frame(BaseModel):
     """One ~10 Hz update on /ws/live."""
     type: str = "frame"
@@ -63,10 +189,13 @@ class Frame(BaseModel):
     spectrum_db: list[float] = Field(description="Mean power per display bin over this frame")
     noise_floor_db: list[float] = Field(description="Percentile noise floor per display bin")
     bursts: list[BurstOut] = Field(description="Bursts whose start falls in this frame")
-    sim_truth_position: Position | None = Field(
-        description="SIMULATED drone position for display only (simulator source only). "
-                    "Ground truth from the simulator, NOT an estimate produced by the RF "
-                    "pipeline. Always null for real or recorded RF.")
+    contacts: list[ContactSnapshot] = Field(description="Active contacts at the end of this frame")
+    alerts: list[Alert] = Field(description="Alerts raised during this frame")
+    eval: list[EvalMatch] | None = Field(
+        None, description="SIMULATOR ONLY: contacts vs ground truth (evaluation, not RF)")
+    sim_truth_tracks: list[TruthTrack] | None = Field(
+        None, description="SIMULATOR ONLY: true emitter positions for evaluation display. "
+                          "Not computed by the RF pipeline; null for real or recorded RF.")
 
 
 class SourceSpec(BaseModel):

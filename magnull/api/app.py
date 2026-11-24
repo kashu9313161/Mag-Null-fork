@@ -20,7 +20,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 
 from magnull.api.live import LiveConfig, LiveSession, open_source
-from magnull.api.schemas import Config, Frame, SourceSpec, SourceStatus, TuneRequest
+from magnull.api.schemas import (Alert, Config, ContactDetail, ContactSnapshot, Frame,
+                                 SourceSpec, SourceStatus, TuneRequest)
+from magnull.tracking.contacts import IdAllocator
 from magnull.geo.propagation import LinkBudget, coverage_estimate
 from magnull.sources.base import SourceError, SourceUnavailable
 from magnull.sources.rtlsdr_source import PRESETS
@@ -38,6 +40,7 @@ class Broadcaster:
         self.clients: set[asyncio.Queue] = set()
         self.frames_sent = 0
         self.last_error: str | None = None
+        self.latest: Frame | None = None      # last frame sent (for GET /contacts)
         self._lock = asyncio.Lock()           # one session swap or frame at a time
         self._history: deque[tuple[float, float]] = deque()   # (wall time, stream t_s)
 
@@ -72,7 +75,8 @@ class Broadcaster:
         self.last_error = f"{type(error).__name__}: {error} -- fell back to the simulator"
         sim = await asyncio.to_thread(
             lambda: LiveSession(self.cfg, open_source(SourceSpec(kind="simulator"), self.cfg),
-                                config_id=self.session.config_id + 1))
+                                config_id=self.session.config_id + 1,
+                                ids=self.session.pipeline.tracker.ids))
         await self.replace(sim)
 
     async def run(self) -> None:
@@ -97,6 +101,7 @@ class Broadcaster:
                     q.get_nowait()              # drop the oldest frame for slow clients
                 q.put_nowait(frame)
             self.frames_sent += 1
+            self.latest = frame
             next_tick = max(next_tick + self.period, now - self.period)   # no burst catch-up
             await asyncio.sleep(max(0.0, next_tick - time.monotonic()))
 
@@ -114,21 +119,23 @@ class Broadcaster:
             last_error=self.last_error, presets=PRESETS)
 
 
-def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int) -> LiveSession:
-    return LiveSession(cfg, open_source(spec, cfg), config_id=config_id)
+def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int,
+                  ids: IdAllocator | None = None) -> LiveSession:
+    return LiveSession(cfg, open_source(spec, cfg), config_id=config_id, ids=ids)
 
 
 def create_app(cfg: LiveConfig | None = None) -> FastAPI:
     cfg = cfg or LiveConfig.from_env()
+    ids = IdAllocator()          # contact IDs are never reused, even across source switches
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         error = None
         try:
-            session = start_session(cfg, cfg.startup, 0)
+            session = start_session(cfg, cfg.startup, 0, ids)
         except SourceError as e:              # e.g. MAGNULL_SOURCE=rtlsdr, no dongle
             error = f"{e} -- started with the simulator instead"
-            session = start_session(cfg, SourceSpec(kind="simulator"), 0)
+            session = start_session(cfg, SourceSpec(kind="simulator"), 0, ids)
         app.state.broadcaster = Broadcaster(cfg, session)
         app.state.broadcaster.last_error = error
         task = asyncio.create_task(app.state.broadcaster.run())
@@ -165,9 +172,9 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
         if b.session.source.kind == "rtlsdr" and spec.kind == "rtlsdr":
             # The dongle is single-user: release it before reopening with new settings.
             await b.replace(start_session(cfg, SourceSpec(kind="simulator"),
-                                          b.session.config_id + 1))
+                                          b.session.config_id + 1, ids))
         try:
-            session = await asyncio.to_thread(start_session, cfg, spec, b.session.config_id + 1)
+            session = await asyncio.to_thread(start_session, cfg, spec, b.session.config_id + 1, ids)
         except SourceUnavailable as e:
             b.last_error = str(e)
             raise HTTPException(503, detail=str(e)) from e
@@ -225,6 +232,29 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
                             noise_figure_db=noise_figure_db, required_snr_db=required_snr_db,
                             misc_losses_db=misc_losses_db)
         return {"site": cfg.site.model_dump(), **coverage_estimate(budget, reference_m)}
+
+    @app.get("/contacts", response_model=list[ContactSnapshot])
+    def contacts(include_tentative: bool = False) -> list[ContactSnapshot]:
+        """Contacts as of the last frame sent (TENTATIVE ones only on request)."""
+        frame = broadcaster().latest
+        if frame is None:
+            return []
+        return [c for c in frame.contacts if include_tentative or c.state != "TENTATIVE"]
+
+    @app.get("/contacts/{contact_id}", response_model=ContactDetail)
+    def contact(contact_id: str) -> dict:
+        """One contact with its last 30 s of bursts, channel and hop-interval
+        histograms and power series (active or recently LOST contacts)."""
+        detail = broadcaster().session.pipeline.contact_detail(contact_id)
+        if detail is None:
+            raise HTTPException(404, detail=f"no contact {contact_id} in the current session")
+        return detail
+
+    @app.get("/alerts", response_model=list[Alert])
+    def alerts(limit: int = Query(50, ge=1, le=200)) -> list[dict]:
+        """Most recent alerts first."""
+        recent = list(broadcaster().session.pipeline.tracker.alerts)[-limit:]
+        return [vars(a) for a in reversed(recent)]
 
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:

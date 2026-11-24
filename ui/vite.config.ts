@@ -28,6 +28,8 @@ export default defineConfig({
       "/health": `http://${API}`,
       "/source": `http://${API}`,
       "/coverage": `http://${API}`,
+      "/contacts": `http://${API}`,
+      "/alerts": `http://${API}`,
     },
   },
 });

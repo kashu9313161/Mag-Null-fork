@@ -6,8 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from magnull.api.app import create_app
-from magnull.api.live import LiveConfig, LiveSession, compute_block, sim_drone_position
+from magnull.api.live import LiveConfig, LiveSession, compute_block
 from magnull.api.schemas import Frame, Site
+from magnull.sources.demo import demo_scene
 from magnull.sources.simulated import SimulatorSource
 
 DELHI = Site(lat=28.6139, lon=77.2090, alt_m=216.0)
@@ -39,15 +40,19 @@ def test_websocket_streams_valid_frames(client):
         frames = [Frame.model_validate_json(ws.receive_text()) for _ in range(3)]
     for f in frames:
         assert len(f.spectrum_db) == 256 and len(f.noise_floor_db) == 256
-        assert f.sim_truth_position is not None          # simulator source only
+        assert f.sim_truth_tracks                        # simulator source only
+        assert all(t.position.provenance == "simulated_truth" for t in f.sim_truth_tracks)
+        assert f.eval is not None
     assert frames[0].seq < frames[1].seq < frames[2].seq
     assert frames[0].t_s < frames[1].t_s < frames[2].t_s
 
 
-def test_frames_carry_no_simulator_truth_except_the_labelled_position():
+def test_frames_carry_no_simulator_truth_except_the_labelled_fields():
     raw = Frame.model_fields.keys()
-    truth_like = {k for k in raw if "truth" in k}
-    assert truth_like == {"sim_truth_position"}
+    truth_like = {k for k in raw if "truth" in k or k == "eval"}
+    assert truth_like == {"sim_truth_tracks", "eval"}
+    for k in truth_like:
+        assert "SIMULATOR ONLY" in Frame.model_fields[k].description
 
 
 def test_block_detects_bursts_and_assigns_each_to_one_frame():
@@ -73,10 +78,13 @@ def test_session_keeps_stream_time_continuous_across_blocks():
     assert max(steps) == pytest.approx(session.timing.signal_s_per_frame, rel=0.1)
 
 
-def test_simulated_drone_stays_near_the_sensor():
-    for t in range(0, 240, 5):
-        p = sim_drone_position(float(t), DELHI)
-        north = math.radians(p.lat - DELHI.lat) * 6_371_000
-        east = math.radians(p.lon - DELHI.lon) * 6_371_000 * math.cos(math.radians(DELHI.lat))
-        assert math.hypot(north, east) <= 1500 * 1.01
-        assert DELHI.alt_m + 90 < p.alt_m < DELHI.alt_m + 150
+def test_demo_truth_trajectories_stay_near_the_sensor():
+    scene = demo_scene()
+    limits = {"hopper-A": 1500, "hopper-B": 2500, "oven": 700}
+    for label, traj in scene.trajectories.items():
+        for t in range(0, 600, 7):
+            lat, lon, alt = traj.position(float(t), DELHI.lat, DELHI.lon, DELHI.alt_m)
+            north = math.radians(lat - DELHI.lat) * 6_371_000
+            east = math.radians(lon - DELHI.lon) * 6_371_000 * math.cos(math.radians(DELHI.lat))
+            assert math.hypot(north, east) <= limits[label] * 1.01
+            assert alt > DELHI.alt_m
