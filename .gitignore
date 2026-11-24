@@ -7,3 +7,9 @@ __pycache__/
 data/
 *.npy
 .ipynb_checkpoints/
+# UI (separate npm project)
+ui/node_modules/
+ui/dist/
+ui/.env
+ui/.env.*
+!ui/.env.example
