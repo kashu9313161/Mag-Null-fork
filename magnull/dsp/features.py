@@ -4,7 +4,7 @@ Per burst: duration, bandwidth, centre frequency, SNR.
 Per burst sequence (bursts believed to come from one emitter): hop interval,
 dwell time, duty cycle, number of distinct channels, frequency span.
 
-Grouping bursts into per-emitter sequences is tracking (phase 6); here the
+Grouping bursts into per-emitter sequences is tracking (magnull/tracking, P5); here the
 caller passes in a sequence.
 """
 

@@ -1,12 +1,20 @@
 """Burst detection on a spectrogram: CA-CFAR thresholding + connected components.
 
 Input is only the spectrogram (from IQ). No simulator ground truth is used here.
+
+Two CFAR passes (P5): the fine pass has guard bands sized for narrow hops, so a
+burst wider than twice its guard puts its own energy in the training cells and
+masks itself (only its edges cross the threshold). A second pass runs on a
+coarser frequency grid (adjacent bins summed) with a wide guard; regions it finds
+that are too wide for the fine pass are merged into the detection mask, and the
+noise estimate inside them is taken from the coarse pass.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 from scipy import ndimage
+from scipy.stats import f as f_dist
 
 from magnull.dsp.spectrogram import compute_spectrogram
 
@@ -23,6 +31,9 @@ class Burst:
     peak_power_db: float
     snr_db: float           # estimated in-band SNR
     n_cells: int
+    row_extent_hz: float = 0.0  # median per-row width of the detected cells (the
+                                # instantaneous extent): about the bandwidth for a hop
+                                # or OFDM burst, far smaller for a sweeping carrier
 
     @property
     def duration_s(self) -> float:
@@ -44,8 +55,21 @@ def cfar_alpha(n_train: int, pfa: float) -> float:
     return n_train * (pfa ** (-1.0 / n_train) - 1.0)
 
 
+def cfar_alpha_looks(n_train: int, pfa: float, looks: float) -> float:
+    """CA-CFAR multiplier when each cell is the sum of `looks` independent
+    exponential cells (a Gamma(looks) variable), e.g. after summing adjacent bins.
+
+    Cell X ~ Gamma(L, mu); the training mean is Z = S / N with S ~ Gamma(N L, mu).
+    X > alpha Z  <=>  (X / L) / (S / (N L)) > alpha, and that ratio is
+    F-distributed with (2L, 2NL) degrees of freedom, so alpha = F.isf(Pfa, 2L, 2NL).
+    For L = 1 this equals `cfar_alpha` (checked in the tests).
+    """
+    return float(f_dist.isf(pfa, 2 * looks, 2 * n_train * looks))
+
+
 def ca_cfar(power_lin: np.ndarray, guard_bins: int = 24, train_bins: int = 16,
-            train_rows: int = 2, pfa: float = 1e-6) -> tuple[np.ndarray, np.ndarray]:
+            train_rows: int = 2, pfa: float = 1e-6,
+            looks: float = 1) -> tuple[np.ndarray, np.ndarray]:
     """Cell-averaging CFAR over a spectrogram in LINEAR power (rows = time).
 
     For each cell, the noise level is the mean of the training cells: `train_bins`
@@ -70,7 +94,66 @@ def ca_cfar(power_lin: np.ndarray, guard_bins: int = 24, train_bins: int = 16,
 
     n_train = rows * 2 * train_bins
     noise = (outer_sum - inner_sum) / n_train
-    return power_lin > cfar_alpha(n_train, pfa) * noise, noise
+    alpha = cfar_alpha(n_train, pfa) if looks == 1 else cfar_alpha_looks(n_train, pfa, looks)
+    return power_lin > alpha * noise, noise
+
+
+HANN_ENBW_BINS = 1.5    # equivalent noise bandwidth of a Hann window, in FFT bins
+
+
+def wide_cfar(power_lin: np.ndarray, factor: int = 16, guard_bins: int = 20,
+              train_bins: int = 6, train_rows: int = 2, pfa: float = 1e-6,
+              min_width_bins: int = 49) -> tuple[np.ndarray, np.ndarray]:
+    """Coarse-resolution CFAR pass for bursts too wide for the fine pass.
+
+    Sums `factor` adjacent bins (16 x 19.5 kHz = 312.5 kHz at 20 MS/s), runs CA-CFAR
+    with a guard of `guard_bins` coarse bins (6.25 MHz at 20 MS/s, so bursts up to
+    ~12 MHz do not mask themselves), and keeps only connected regions at least
+    `min_width_bins` FINE bins wide: by default just wider than the fine pass can
+    handle (2 x 24 guard bins). Narrow hops are left to the fine pass.
+
+    A Hann window correlates neighbouring bins, so a sum of `factor` bins behaves
+    like about factor / 1.5 independent looks (its equivalent noise bandwidth);
+    that effective number sets the threshold through `cfar_alpha_looks`.
+
+    Returns (wide_mask, coarse_noise) on the FINE grid; coarse_noise is the coarse
+    noise estimate divided back to per-fine-bin power.
+    """
+    n_rows, n_bins = power_lin.shape
+    if n_bins % factor:
+        raise ValueError("fft size must be a multiple of the coarse factor")
+    coarse = power_lin.reshape(n_rows, n_bins // factor, factor).sum(axis=2)
+    det, noise = ca_cfar(coarse, guard_bins, train_bins, train_rows, pfa,
+                         looks=factor / HANN_ENBW_BINS)
+    labels, n = ndimage.label(det)
+    keep = np.zeros(n + 1, dtype=bool)
+    for k, sl in enumerate(ndimage.find_objects(labels), start=1):
+        if sl is None:
+            continue
+        # Judge width per row, not by the bounding box: a narrow carrier sweeping
+        # across several MHz has a wide box but is narrow at any instant.
+        blob = labels[sl] == k
+        widths = blob.sum(axis=1)
+        if np.median(widths[widths > 0]) * factor >= min_width_bins:
+            keep[k] = True
+    wide = keep[labels]
+    return np.repeat(wide, factor, axis=1), np.repeat(noise / factor, factor, axis=1)
+
+
+def detect_cells(power_lin: np.ndarray, guard_bins: int = 24, train_bins: int = 16,
+                 train_rows: int = 2, pfa: float = 1e-6,
+                 wide_factor: int | None = 16) -> tuple[np.ndarray, np.ndarray]:
+    """Fine CA-CFAR plus (unless wide_factor is None) the wide pass, merged.
+
+    Inside wide regions the fine noise estimate is inflated by the burst itself,
+    so it is replaced there by the coarse estimate.
+    """
+    det, noise = ca_cfar(power_lin, guard_bins, train_bins, train_rows, pfa)
+    if wide_factor is None or power_lin.shape[1] % wide_factor:
+        return det, noise
+    wide, wide_noise = wide_cfar(power_lin, factor=wide_factor, train_rows=train_rows,
+                                 pfa=pfa, min_width_bins=2 * guard_bins + 1)
+    return det | wide, np.where(wide, wide_noise, noise)
 
 
 def segment_bursts(detections: np.ndarray, power_lin: np.ndarray, noise: np.ndarray,
@@ -123,7 +206,14 @@ def segment_bursts(detections: np.ndarray, power_lin: np.ndarray, noise: np.ndar
         # (The window's noise bandwidth scales both equally, so it cancels.)
         sig_per_row = excess[r0:r1, lo:hi + 1].sum() / (r1 - r0)
         noise_band = noise_level * (hi - lo + 1)
-        snr = 10 * np.log10(max(sig_per_row / noise_band, 1e-12))
+        snr = 10 * np.log10(max(sig_per_row / max(noise_band, 1e-30), 1e-12))
+
+        # Instantaneous extent: per row, highest minus lowest detected column.
+        cols = np.arange(c0, c1)[None, :]
+        rows_hit = blob.any(axis=1)
+        hi_col = np.where(blob, cols, -1).max(axis=1)[rows_hit]
+        lo_col = np.where(blob, cols, n_bins).min(axis=1)[rows_hit]
+        row_extent = float(np.median(hi_col - lo_col + 1)) * bin_hz
 
         bursts.append(Burst(
             start_s=float(times_s[r0] - block_s / 2),
@@ -135,16 +225,21 @@ def segment_bursts(detections: np.ndarray, power_lin: np.ndarray, noise: np.ndar
             peak_power_db=float(10 * np.log10(power_lin[sl][blob].max())),
             snr_db=float(snr),
             n_cells=n_cells,
+            row_extent_hz=row_extent,
         ))
     return sorted(bursts, key=lambda b: b.start_s)
 
 
 def detect_bursts(iq: np.ndarray, sample_rate: float, fft_size: int = 1024,
                   pfa: float = 1e-6, guard_bins: int = 24, train_bins: int = 16,
-                  train_rows: int = 2, min_cells: int = 6) -> list[Burst]:
-    """IQ in, bursts out: spectrogram -> linear power -> CA-CFAR -> segmentation."""
+                  train_rows: int = 2, min_cells: int = 6,
+                  wide_factor: int | None = 16) -> list[Burst]:
+    """IQ in, bursts out: spectrogram -> linear power -> two-pass CFAR -> segmentation.
+
+    `wide_factor=None` disables the wide pass (the P3 single-pass behaviour)."""
     times, freqs, power_db = compute_spectrogram(iq, sample_rate, fft_size=fft_size)
     power_lin = 10 ** (power_db / 10)
-    detections, noise = ca_cfar(power_lin, guard_bins, train_bins, train_rows, pfa)
+    detections, noise = detect_cells(power_lin, guard_bins, train_bins, train_rows, pfa,
+                                     wide_factor)
     return segment_bursts(detections, power_lin, noise, times, freqs,
                           block_s=fft_size / sample_rate, min_cells=min_cells)
