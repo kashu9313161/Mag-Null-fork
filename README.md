@@ -14,7 +14,7 @@ Backend (from the repo root, in the activated `.venv`):
 
 ```powershell
 pip install -e .
-uvicorn magnull.api.app:app --reload
+uvicorn magnull.api.app:app --reload --port 8765
 ```
 
 Frontend (second terminal; needs Node.js):
@@ -24,7 +24,8 @@ cd ui; npm install; npm run dev
 ```
 
 Then open http://localhost:5173. The Vite dev server proxies `/ws`, `/config`
-and `/health` to the backend on port 8000.
+and `/health` to the backend on port 8765 (not 8000, which other local
+servers often use).
 
 Notes:
 
@@ -41,7 +42,7 @@ Notes:
   gitignored).
 
 API: `GET /health`, `GET /config`, `WS /ws/live`. Interactive docs are at
-http://localhost:8000/docs.
+http://localhost:8765/docs.
 
 ## Tests
 

@@ -4,7 +4,7 @@ One background task produces frames at `frame_rate_hz` and fans them out to
 every connected client through a small per-client queue. A slow client drops
 its oldest frames instead of slowing everyone else down.
 
-Run:  uvicorn magnull.api.app:app --reload
+Run:  uvicorn magnull.api.app:app --reload --port 8765
 """
 
 import asyncio
