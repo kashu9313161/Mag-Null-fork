@@ -18,6 +18,10 @@ Association, per group of bursts that all overlap one another in time:
      group is solved as an assignment problem with the Hungarian method
      (scipy.optimize.linear_sum_assignment) minimising total d^2.
   3. Unassigned bursts start new TENTATIVE contacts.
+  4. Coalesce: two contacts with matching shape, no time overlap and a combined
+     burst sequence that keeps a regular hop rhythm are merged into the older ID
+     (a fast hopper can otherwise be shared between two contacts taking alternate
+     hops). See `_merge_duplicates`.
 
 Frequency is deliberately NOT a gate term: a hopper changes frequency every hop.
 
@@ -84,6 +88,8 @@ class TrackerParams:
     max_history: int = 4000
     profile_change_interval: float = 0.20   # relative change that raises an alert
     profile_change_bandwidth: float = 0.30
+    merge_window: int = 24              # recent bursts compared when merging contacts
+    merge_min_stability: float = 0.8
 
 
 @dataclass
@@ -146,6 +152,7 @@ class Tracker:
         self.active: list[Contact] = []
         self.lost: deque[Contact] = deque(maxlen=50)
         self.alerts: deque[Alert] = deque(maxlen=200)
+        self.merged: dict[str, str] = {}     # retired contact ID -> ID it was merged into
 
     # ------------------------------------------------------------------ association
     def cost(self, c: Contact, b: TrackedBurst) -> float:
@@ -227,10 +234,71 @@ class Tracker:
         if group:
             pairs += self._assign_group(group, new_alerts)
 
+        self._merge_duplicates()
         self._lifecycle(now_s, new_alerts)
         self._check_profiles(now_s, new_alerts)
         self.alerts.extend(new_alerts)
         return pairs, new_alerts
+
+    def _merge_duplicates(self) -> None:
+        """Coalesce two contacts that are really one emitter.
+
+        A fast hopper can end up shared between two contacts that take alternate
+        hops, or restart as a new contact after a burst of collisions. Two contacts
+        are merged (into the older ID; the younger ID is retired, never reused) when
+          * their shape medians match: d^2 (bandwidth, duration, SNR terms) <= gate / 4,
+          * their recent bursts never overlap in time (one transmitter), and
+          * the combined sequence keeps a regular rhythm: hop-profile stability
+            >= merge_min_stability and not worse than the better of the two.
+        Two different emitters with different hop rhythms fail the last test even
+        if their shapes are alike.
+        """
+        merged = True
+        while merged:
+            merged = False
+            cands = [c for c in self.active if len(c.bursts) >= 4]
+            for i, a in enumerate(cands):
+                for b in cands[i + 1:]:
+                    if self._same_emitter(a, b):
+                        keep, gone = (a, b) if a.first_heard_s <= b.first_heard_s else (b, a)
+                        self._absorb(keep, gone)
+                        merged = True
+                        break
+                if merged:
+                    break
+
+    def _same_emitter(self, a: Contact, b: Contact) -> bool:
+        p = self.p
+        bw_a, dur_a, snr_a = a.medians(p.stats_window)
+        bw_b, dur_b, snr_b = b.medians(p.stats_window)
+        d2 = ((np.log(bw_a / bw_b) / p.sigma_log_bw) ** 2
+              + (np.log(dur_a / dur_b) / p.sigma_log_dur) ** 2
+              + ((snr_a - snr_b) / p.sigma_snr_db) ** 2)
+        if d2 > p.gate / 4:
+            return False
+        recent = sorted(list(a.bursts)[-p.merge_window:] + list(b.bursts)[-p.merge_window:],
+                        key=lambda x: x.start_s)
+        for x, y in zip(recent, recent[1:]):
+            if y.start_s < x.end_s - p.max_overlap_frac * min(x.duration_s, y.duration_s):
+                return False
+        both = hop_profile(recent)
+        if both["insufficient_evidence"]:
+            return False
+        own = [hop_profile(list(c.bursts)[-p.merge_window:]) for c in (a, b)]
+        best = max((o["stability"] or 0.0) for o in own)
+        return both["stability"] >= max(p.merge_min_stability, best - 0.05)
+
+    def _absorb(self, keep: Contact, gone: Contact) -> None:
+        merged = sorted(list(keep.bursts) + list(gone.bursts), key=lambda x: x.start_s)
+        keep.bursts = deque(merged[-self.p.max_history:])
+        keep.n_bursts += gone.n_bursts
+        keep.first_heard_s = min(keep.first_heard_s, gone.first_heard_s)
+        if TENTATIVE in (keep.state, gone.state) and keep.state == gone.state:
+            keep.looks |= gone.looks             # both still tentative: pool the evidence
+        else:
+            keep.state = CONFIRMED               # lifecycle re-checks QUIET right after
+        self.active.remove(gone)
+        self.merged[gone.id] = keep.id
 
     def _lifecycle(self, now_s: float, new_alerts: list) -> None:
         p = self.p

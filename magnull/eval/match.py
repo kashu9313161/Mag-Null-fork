@@ -53,6 +53,16 @@ class Evaluator:
             else:
                 self.by_contact[cid][label] += 1
 
+    def apply_merges(self, merged: dict[str, str]) -> None:
+        """Follow the tracker's contact merges (retired ID -> surviving ID)."""
+        for gone, keep in merged.items():
+            while keep in merged:                # a chain of merges
+                keep = merged[keep]
+            if gone in self.by_contact:
+                self.by_contact[keep].update(self.by_contact.pop(gone))
+            if gone in self.unlabelled:
+                self.unlabelled[keep] += self.unlabelled.pop(gone)
+
     def emitter_totals(self) -> Counter:
         total: Counter = Counter()
         for counts in self.by_contact.values():

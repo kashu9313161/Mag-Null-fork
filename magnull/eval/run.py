@@ -52,6 +52,7 @@ def run_scene(source: SimulatorSource, seconds: float, block_s: float = 0.05,
             res.alerts += alerts
             truth = source.truth_bursts(hi - 2 * block_s, hi + block_s)
             ev.update(pairs, truth)
+            ev.apply_merges(tracker.merged)
         t += block_s
     res.duration_s = t
     return res

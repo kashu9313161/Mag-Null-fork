@@ -39,6 +39,7 @@ from magnull.dsp.blocks import BlockDetector
 from magnull.dsp.spectrogram import estimate_noise_floor
 from magnull.eval.live import LiveEvaluation
 from magnull.sources.base import SignalSource, SourceError, SourceUnavailable
+from magnull.sources.demo import SCENES, demo_scene
 from magnull.sources.simulated import SimulatorSource
 from magnull.tracking.contacts import IdAllocator, Tracker
 from magnull.tracking.profile import TrackedBurst, channel_centres
@@ -73,14 +74,18 @@ class LiveConfig:
                                      else "MAGNULL_REPLAY_FREQ", 433.92e6)),
             sample_rate_hz=float(env("MAGNULL_REPLAY_RATE", 2.4e6)),
             gain_db=None if gain == "auto" else float(gain),
-            path=env("MAGNULL_REPLAY_PATH"))
+            path=env("MAGNULL_REPLAY_PATH"),
+            scene=env("MAGNULL_SCENE", "5"))
         return cls(site=site, startup=spec, data_dir=Path(env("MAGNULL_DATA_DIR", "data")))
 
 
 def open_source(spec: SourceSpec, cfg: LiveConfig) -> SignalSource:
     """Build the source a spec asks for. Raises SourceUnavailable / SourceError."""
     if spec.kind == "simulator":
-        return SimulatorSource(sample_rate_hz=20e6, seed=cfg.seed)
+        src = SimulatorSource(sample_rate_hz=20e6, seed=cfg.seed,
+                              demo=demo_scene(seed=cfg.seed, n_drones=SCENES[spec.scene]))
+        src.scene = spec.scene
+        return src
     if spec.kind == "rtlsdr":
         from magnull.sources.rtlsdr_source import RtlSdrSource      # noqa: PLC0415
         return RtlSdrSource(centre_freq_hz=spec.centre_freq_hz,
@@ -162,7 +167,8 @@ class Pipeline:
                 snaps = self.tracker.snapshots(hi)
                 ev = tracks = None
                 if self.evaluation is not None:
-                    self.evaluation.update(pairs, lo - 2 * timing.block_s, hi + timing.block_s)
+                    self.evaluation.update(pairs, lo - 2 * timing.block_s, hi + timing.block_s,
+                                           self.tracker.merged)
                     ev = self.evaluation.matches(snaps)
                     tracks = self.evaluation.tracks(hi, cfg.site.lat, cfg.site.lon,
                                                     cfg.site.alt_m)

@@ -205,6 +205,9 @@ class SourceSpec(BaseModel):
     sample_rate_hz: float = Field(2.4e6, description="RTL-SDR rate / replay file rate")
     gain_db: float | None = Field(None, description="RTL-SDR manual gain; null = auto (AGC)")
     path: str | None = Field(None, description="Replay file, relative to the data directory")
+    scene: Literal["1", "5", "many"] = Field(
+        "5", description="Simulator only: how many simulated drones (plus the oven). "
+                         "'many' = 10 illustrative hoppers in a crowded band")
 
 
 class TuneRequest(BaseModel):
@@ -230,3 +233,5 @@ class SourceStatus(BaseModel):
     dropped_blocks: int
     last_error: str | None = Field(description="Why the last source change or read failed")
     presets: list[dict]
+    scene: str | None = Field(None, description="Simulator drone-count preset, else null")
+    scene_options: list[str] = Field(default_factory=lambda: ["1", "5", "many"])

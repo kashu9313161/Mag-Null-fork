@@ -14,10 +14,13 @@ class LiveEvaluation:
         self.source = source
         self.evaluator = Evaluator(slack_hz=source.sample_rate_hz / 1024)
 
-    def update(self, pairs: list, t_from: float, t_to: float) -> None:
+    def update(self, pairs: list, t_from: float, t_to: float,
+               merged: dict[str, str] | None = None) -> None:
         """Label this frame's (burst, contact_id) assignments against truth."""
         if pairs:
             self.evaluator.update(pairs, self.source.truth_bursts(t_from, t_to))
+        if merged:
+            self.evaluator.apply_merges(merged)
 
     def matches(self, snapshots: list[dict]) -> list[dict]:
         return self.evaluator.matches(snapshots, self.source.truth_params())

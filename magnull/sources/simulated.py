@@ -25,6 +25,7 @@ TRUTH_LOG_S = 60.0       # how much truth history is kept (stream seconds)
 class SimulatorSource(SignalSource):
     kind = "simulator"
     realtime = False
+    scene: str | None = None                 # console drone-count preset, if one was used
 
     def __init__(self, sample_rate_hz: float = 20e6, emitters: list | None = None,
                  seed: int = 0, demo: DemoScene | None = None):
@@ -59,7 +60,10 @@ class SimulatorSource(SignalSource):
         return iq[:n_samples]
 
     def describe(self) -> str:
-        return f"simulator, {len(self.emitters)} illustrative emitters"
+        n_hop = sum(1 for e in self.emitters if hasattr(e, "channels_hz"))
+        others = len(self.emitters) - n_hop
+        extra = f" + {others} interferer" + ("s" if others > 1 else "") if others else ""
+        return f"simulator, {n_hop} illustrative drone{'s' if n_hop != 1 else ''}{extra}"
 
     # ---- ground truth: for magnull.eval and tests ONLY -------------------------
     def truth_bursts(self, t_from: float, t_to: float) -> dict[str, list[TruthBurst]]:

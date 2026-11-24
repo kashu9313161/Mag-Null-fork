@@ -116,7 +116,8 @@ class Broadcaster:
             max_freq_hz=lim.max_freq_hz if lim else None,
             gains_db=list(lim.gains_db) if lim else [], limits_note=lim.note if lim else "",
             time_ratio=self.time_ratio, dropped_blocks=self.session.dropped_blocks,
-            last_error=self.last_error, presets=PRESETS)
+            last_error=self.last_error, presets=PRESETS,
+            scene=getattr(src, "scene", None))
 
 
 def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int,
