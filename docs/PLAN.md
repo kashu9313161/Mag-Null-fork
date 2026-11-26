@@ -90,6 +90,39 @@ pipeline computed it. (This is the v1 failure mode.)
   feature code never imports the simulator (enforced by a test).
 - **Script**: `plot_contacts.py` — spectrogram with bursts coloured by contact.
 
+### P5.5 — Real drone RF from a public recording (no hardware)
+
+The owner has no SDR yet, so real RF comes from recordings. A recording is the
+same RF the project targets, captured earlier by another receiver; the P4.5
+replay source runs it through the real spectrum -> CFAR -> bursts -> contacts
+pipeline exactly as if it were live.
+
+- **Pick a dataset first, download nothing large yet.** Evaluate candidates from
+  `docs/research/` and the plan (DroneDetect, CageDroneRF, RFUAV, DroneRF, any
+  SigMF drone capture): access (open or login), licence, format (complex IQ or
+  real-valued), sample rate, centre frequency, file sizes, and what each file
+  is labelled as. Report a short comparison to the owner and wait for a choice.
+  Prefer complex IQ of a drone remote-controller link, with a clip under ~2 GB.
+- **Fetch script** `scripts/fetch_recording.py`: downloads only the chosen
+  clip into `data/recordings/` (gitignored), verifies size / checksum, and
+  records source URL, licence and citation in a sidecar metadata file.
+- **Converter** to the replay source's format (or SigMF), keeping sample rate
+  and centre frequency. Real-valued data is converted to complex IQ with a
+  Hilbert transform, documented.
+- **Detector parameters in physical units.** Guard and training widths and
+  minimum burst sizes are set in Hz and seconds, not bins, so the same detector
+  works at the recording's sample rate (often far above 20 MS/s). Existing
+  tests must still pass.
+- **Replay preset** in the Live RF workspace: "Public drone recording —
+  <dataset name>", labelled REPLAY, with the dataset citation visible.
+- **Results, honestly reported:** contacts found, measured hop interval,
+  bandwidth and centre per contact, compared only against what the dataset's
+  own metadata states. No protocol or performance claims beyond that.
+- **Tests:** a small (few MB) excerpt or synthetic stand-in proves the
+  conversion and the unit handling; the full recording is never committed.
+- Interview line this enables: "a real drone link, from a public dataset,
+  processed by my own pipeline."
+
 ### P6 — Operator console (UI)
 
 - **Layout**: contacts rail (left) · spectrum + waterfall (centre) · selected
@@ -167,11 +200,12 @@ requirements with acceptance criteria, model card, reproducible demo scene,
 1. DroneID physical-layer presence detection (waveform only, never demodulate)
    is allowed in principle but out of scope until a wideband SDR: it needs
    ≥15.36 MHz at 2.4 / 5.8 GHz, beyond the RTL-SDR.
-2. Real RF comes from sub-GHz bands (433 / 868 / 915 MHz) on the RTL-SDR;
+2. The owner has no SDR yet. Real RF comes from recordings (P5.5) until hardware
+   arrives. With an RTL-SDR, live RF would come from sub-GHz bands (433 / 868 / 915 MHz);
    2.4 GHz contacts come from the simulator or replay.
 
 ## 6. Order and cuts
 
-P5 → P6 → P7 is the demo. If time runs short, cut P10 first, then reduce P9 to a
+P5 → P5.5 → P6 → P7 is the demo. If time runs short, cut P10 first, then reduce P9 to a
 two-sensor bearing-only demo, then optional views. Never cut grouped ML
 evaluation or the compute-first principle.

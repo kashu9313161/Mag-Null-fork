@@ -13,3 +13,6 @@ ui/dist/
 ui/.env
 ui/.env.*
 !ui/.env.example
+
+# Claude Code local config
+.claude/
