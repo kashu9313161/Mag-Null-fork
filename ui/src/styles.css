@@ -113,3 +113,14 @@ button:disabled { opacity: 0.5; cursor: wait; }
 }
 .drone-picker button.on { color: #000; background: var(--ink); border-color: var(--ink); }
 .drone-picker button:hover:not(.on) { color: var(--ink); }
+
+/* P5.5 public recordings */
+.tag-replay { color: #000; background: var(--cyan); }
+.recordings > div { margin: 6px 0 10px; }
+.recordings button { display: flex; align-items: center; gap: 4px; text-align: left; }
+.rec-card { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--rule); font-size: 12px; }
+.rec-card.active { border-color: var(--cyan); }
+.rec-card p { margin: 0 0 4px; }
+.rec-card .cite { color: var(--muted); font-size: 11px; }
+.rec-card a { color: var(--cyan); }
+code { font: 11px var(--mono); }

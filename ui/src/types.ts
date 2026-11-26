@@ -205,6 +205,26 @@ export interface SourceStatus {
   /** Simulator drone-count preset ("1" | "5" | "many"), null for other sources. */
   scene: SceneOption | null;
   scene_options: SceneOption[];
+  /** The public recording being replayed, else null. */
+  recording: RecordingInfo | null;
+  recordings: RecordingInfo[];
+}
+
+/** A registered public RF recording (GET /recordings), with its CC BY attribution. */
+export interface RecordingInfo {
+  id: string;
+  title: string;
+  /** Only what the dataset itself says about the recording. */
+  description: string;
+  citation: string;
+  licence: string;
+  licence_url: string;
+  doi: string;
+  url: string;
+  sample_rate_hz: number;
+  centre_freq_hz: number;
+  size_bytes: number;
+  available: boolean;
 }
 
 export interface SourceSpec {
@@ -214,6 +234,7 @@ export interface SourceSpec {
   gain_db?: number | null;
   path?: string;
   scene?: SceneOption;
+  recording?: string;
 }
 
 /** Inputs the operator can change; all defaults are illustrative assumptions. */

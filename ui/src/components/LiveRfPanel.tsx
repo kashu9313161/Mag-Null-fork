@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Coverage, CoverageInputs, SourceKind, SourceSpec, SourceStatus } from "../types";
+import type {
+  Coverage,
+  CoverageInputs,
+  RecordingInfo,
+  SourceKind,
+  SourceSpec,
+  SourceStatus,
+} from "../types";
 
 const KINDS: { kind: SourceKind; label: string }[] = [
   { kind: "simulator", label: "Simulator" },
@@ -78,6 +85,8 @@ export function SourcePanel({ status, busy, error, select, tune, setGain }: Sour
 
       {(error || status?.last_error) && <p className="warn">{error ?? status?.last_error}</p>}
 
+      {status?.recording && <RecordingCard rec={status.recording} active />}
+
       <p className="caption">
         RTL-SDR tunes roughly 24–1766 MHz (approximate, tuner-dependent).{" "}
         <strong>2.4 GHz and 5.8 GHz drone links are out of its reach</strong> — only sub-GHz
@@ -133,6 +142,30 @@ export function SourcePanel({ status, busy, error, select, tune, setGain }: Sour
         <p className="caption">Pick a preset, then press RTL-SDR to start the dongle there.</p>
       )}
 
+      {status && status.recordings.length > 0 && !status.recording && (
+        <div className="recordings">
+          <p className="caption">Public drone recordings (real RF, replayed):</p>
+          {status.recordings.map((r) => (
+            <div key={r.id}>
+              <button
+                disabled={busy || !r.available}
+                onClick={() => select({ kind: "replay", recording: r.id })}
+              >
+                <span className="tag tag-replay">REPLAY</span>
+                {r.title}
+              </button>
+              {!r.available && (
+                <p className="caption">
+                  Not downloaded ({(r.size_bytes / 1e6).toFixed(0)} MB). Run{" "}
+                  <code>python -m scripts.fetch_recording --id {r.id}</code>
+                </p>
+              )}
+              <RecordingCard rec={r} />
+            </div>
+          ))}
+        </div>
+      )}
+
       {status?.kind !== "rtlsdr" && (
         <details className="replay">
           <summary>Replay settings (file under data/)</summary>
@@ -154,6 +187,35 @@ export function SourcePanel({ status, busy, error, select, tune, setGain }: Sour
         </details>
       )}
     </>
+  );
+}
+
+/** Dataset description and CC BY attribution for a public recording. */
+function RecordingCard({ rec, active = false }: { rec: RecordingInfo; active?: boolean }) {
+  return (
+    <div className={`rec-card${active ? " active" : ""}`}>
+      {active && (
+        <p>
+          <span className="tag tag-replay">REPLAY</span>
+          <strong>{rec.title}</strong>
+        </p>
+      )}
+      <p>{rec.description}</p>
+      <p className="caption">
+        {(rec.sample_rate_hz / 1e6).toFixed(0)} MS/s at {(rec.centre_freq_hz / 1e9).toFixed(2)} GHz.
+        Recorded RF from a public dataset, looped — not a live receiver.
+      </p>
+      <p className="cite">
+        {rec.citation}{" "}
+        <a href={rec.url} target="_blank" rel="noreferrer">
+          doi:{rec.doi}
+        </a>{" "}
+        ·{" "}
+        <a href={rec.licence_url} target="_blank" rel="noreferrer">
+          {rec.licence}
+        </a>
+      </p>
+    </div>
   );
 }
 

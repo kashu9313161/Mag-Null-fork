@@ -25,6 +25,7 @@ from magnull.api.schemas import (Alert, Config, ContactDetail, ContactSnapshot, 
 from magnull.tracking.contacts import IdAllocator
 from magnull.geo.propagation import LinkBudget, coverage_estimate
 from magnull.sources.base import SourceError, SourceUnavailable
+from magnull.sources.recordings import RECORDINGS, Recording
 from magnull.sources.rtlsdr_source import PRESETS
 
 RATIO_WINDOW_S = 5.0
@@ -117,7 +118,20 @@ class Broadcaster:
             gains_db=list(lim.gains_db) if lim else [], limits_note=lim.note if lim else "",
             time_ratio=self.time_ratio, dropped_blocks=self.session.dropped_blocks,
             last_error=self.last_error, presets=PRESETS,
-            scene=getattr(src, "scene", None))
+            scene=getattr(src, "scene", None),
+            recording=recording_info(getattr(src, "recording", None), self.cfg.data_dir),
+            recordings=[recording_info(r, self.cfg.data_dir) for r in RECORDINGS.values()])
+
+
+def recording_info(rec: Recording | None, data_dir) -> dict | None:
+    """What the console shows for a public recording, including its CC BY citation."""
+    if rec is None:
+        return None
+    return dict(id=rec.id, title=rec.title, description=rec.description,
+                citation=rec.citation, licence=rec.licence, licence_url=rec.licence_url,
+                doi=rec.doi, url=f"https://doi.org/{rec.doi}",
+                sample_rate_hz=rec.sample_rate_hz, centre_freq_hz=rec.centre_freq_hz,
+                size_bytes=rec.size_bytes, available=rec.data_path(data_dir).is_file())
 
 
 def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int,
@@ -161,6 +175,11 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
     def config() -> Config:
         b = broadcaster()
         return b.session.public_config(b.time_ratio)
+
+    @app.get("/recordings")
+    def recordings() -> list[dict]:
+        """Registered public recordings, their citations, and whether each is downloaded."""
+        return [recording_info(r, cfg.data_dir) for r in RECORDINGS.values()]
 
     @app.get("/source", response_model=SourceStatus)
     def source_status() -> SourceStatus:
