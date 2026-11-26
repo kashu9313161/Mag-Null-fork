@@ -10,7 +10,7 @@ that are too wide for the fine pass are merged into the detection mask, and the
 noise estimate inside them is taken from the coarse pass.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy import ndimage
@@ -81,6 +81,10 @@ class DetectorParams:
     wide_guard_hz: float
     wide_train_hz: float
     pfa: float = 1e-6
+    # Real-receiver clean-up (0 / None = off; the simulator needs neither):
+    dc_exclude_hz: float = 0.0           # drop bursts confined to +/- this around 0 Hz
+    fragment_wide_hz: float | None = None  # bursts at least this wide absorb fragments...
+    fragment_gap_hz: float = 0.0         # ...that overlap them in time and lie within this
 
     def fft_size(self, sample_rate_hz: float) -> int:
         return int(2 ** max(8, round(np.log2(sample_rate_hz / self.target_bin_hz))))
@@ -130,6 +134,95 @@ NARROWBAND = DetectorParams(
     guard_hz=56_250.0, train_hz=37_500.0, train_time_s=2 * 1024 / 2.4e6,
     min_area_hz_s=6.0, bridge_time_s=2 * 1024 / 2.4e6, bridge_hz=2.4e6 / 1024,
     wide_bin_hz=37_500.0, wide_guard_hz=750_000.0, wide_train_hz=225_000.0)
+
+
+# The 2.4 GHz profile for REAL receivers (recordings, SDRs). Same widths, plus
+# two clean-up steps motivated by the Tampere recording (P5.6, see
+# docs/results/p5_6_diagnosis.md):
+#  * dc_exclude_hz: a receiver's own LO leakage / DC offset shows up as weak
+#    "bursts" at exactly 0 Hz offset. Bursts whose whole detected extent lies
+#    within +/-50 kHz are dropped (90 % of those on the recording reached at most
+#    44 kHz). A real signal that merely crosses 0 Hz is wider and is kept.
+#  * fragment_*: the fine CFAR pass can split one wide burst into narrow pieces
+#    in the same rows; pieces overlapping a >= 2 MHz burst in time and lying
+#    within 250 kHz of its band are absorbed into it. 2 MHz matches the
+#    ILLUSTRATIVE wideband threshold in tracking.profile.
+WIDEBAND_2G4_SDR = replace(WIDEBAND_2G4, name="wideband 2.4 GHz (real receiver)",
+                           dc_exclude_hz=50e3, fragment_wide_hz=2e6, fragment_gap_hz=250e3)
+
+
+def params_for_source(kind: str, sample_rate_hz: float) -> DetectorParams:
+    """Profile by sample rate, with the real-receiver clean-up for anything that is
+    not the simulator (which has no DC artefact)."""
+    params = params_for_rate(sample_rate_hz)
+    return WIDEBAND_2G4_SDR if params is WIDEBAND_2G4 and kind != "simulator" else params
+
+
+def drop_dc_bursts(bursts: list["Burst"], half_width_hz: float) -> list["Burst"]:
+    """Remove bursts whose whole detected extent lies within +/-half_width_hz of
+    0 Hz offset (the receiver's DC / LO-leakage artefact). 0 disables it."""
+    if half_width_hz <= 0:
+        return bursts
+    return [b for b in bursts if not (b.low_hz >= -half_width_hz and b.high_hz <= half_width_hz)]
+
+
+def absorb_fragments(bursts: list["Burst"], wide_hz: float | None,
+                     gap_hz: float) -> list["Burst"]:
+    """Merge the pieces of one wide burst back into a single burst.
+
+    Two bursts are joined when they overlap in time, their bands (measured band
+    or detected extent, whichever is wider) are within `gap_hz` of each other,
+    and at least one of them is `wide_hz` or wider. Joining is transitive, so a
+    wide burst split into several wide and narrow pieces becomes one burst. Two
+    narrow bursts are never joined to each other: simultaneous narrow emitters
+    on neighbouring channels stay separate.
+
+    The merged burst spans the union in time and frequency; its centre and
+    bandwidth describe that union, and its SNR is the cell-weighted mean.
+    """
+    if not wide_hz or not any(b.bandwidth_hz >= wide_hz for b in bursts):
+        return bursts
+
+    def band(b):
+        return (min(b.low_hz, b.freq_hz - b.bandwidth_hz / 2),
+                max(b.high_hz, b.freq_hz + b.bandwidth_hz / 2))
+
+    parent = list(range(len(bursts)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(bursts):
+        for j in range(i + 1, len(bursts)):
+            b = bursts[j]
+            if max(a.bandwidth_hz, b.bandwidth_hz) < wide_hz:
+                continue
+            (alo, ahi), (blo, bhi) = band(a), band(b)
+            if a.start_s < b.end_s and b.start_s < a.end_s and blo <= ahi + gap_hz and alo <= bhi + gap_hz:
+                parent[root(j)] = root(i)
+
+    groups: dict[int, list[Burst]] = {}
+    for i, b in enumerate(bursts):
+        groups.setdefault(root(i), []).append(b)
+    out = []
+    for g in groups.values():
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        lo = min(band(b)[0] for b in g)
+        hi = max(band(b)[1] for b in g)
+        cells = sum(b.n_cells for b in g)
+        snr = 10 * np.log10(sum(b.n_cells * 10 ** (b.snr_db / 10) for b in g) / cells)
+        out.append(replace(max(g, key=lambda b: b.bandwidth_hz),
+                           start_s=min(b.start_s for b in g), end_s=max(b.end_s for b in g),
+                           freq_hz=(lo + hi) / 2, bandwidth_hz=hi - lo,
+                           low_hz=min(b.low_hz for b in g), high_hz=max(b.high_hz for b in g),
+                           peak_power_db=max(b.peak_power_db for b in g), snr_db=float(snr),
+                           n_cells=cells, row_extent_hz=max(b.row_extent_hz for b in g)))
+    return sorted(out, key=lambda b: b.start_s)
 
 
 def params_for_rate(sample_rate_hz: float) -> DetectorParams:

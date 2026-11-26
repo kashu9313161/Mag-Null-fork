@@ -15,7 +15,8 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from magnull.dsp.detect import Burst, DetectorParams, detect_cells, params_for_rate, segment_bursts
+from magnull.dsp.detect import (Burst, DetectorParams, absorb_fragments, detect_cells, drop_dc_bursts,
+                                params_for_rate, segment_bursts)
 from magnull.dsp.spectrogram import compute_spectrogram
 
 
@@ -69,6 +70,8 @@ class BlockDetector:
         local = segment_bursts(det, power, noise, times, freqs, self.row_dt,
                                min_cells=b.min_cells, bridge_rows=b.bridge_rows,
                                bridge_bins=b.bridge_bins)
+        local = drop_dc_bursts(local, self.params.dc_exclude_hz)
+        local = absorb_fragments(local, self.params.fragment_wide_hz, self.params.fragment_gap_hz)
         bursts = [replace(b, start_s=b.start_s + t0_s, end_s=b.end_s + t0_s) for b in local]
         block_end = t0_s + (times[-1] + self.row_dt / 2 if len(times) else 0.0)
 

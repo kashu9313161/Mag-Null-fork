@@ -36,6 +36,7 @@ import numpy as np
 
 from magnull.api.schemas import BurstOut, Config, Frame, Site, SourceSpec
 from magnull.dsp.blocks import BlockDetector
+from magnull.dsp.detect import params_for_source
 from magnull.dsp.spectrogram import estimate_noise_floor
 from magnull.eval.live import LiveEvaluation
 from magnull.sources.base import SignalSource, SourceError, SourceUnavailable
@@ -150,7 +151,8 @@ class Pipeline:
         self.cfg = cfg
         self.source = source
         self.timing = timing
-        self.detector = BlockDetector(source.sample_rate_hz, cfg.fft_size, cfg.pfa)
+        self.detector = BlockDetector(source.sample_rate_hz, cfg.fft_size, cfg.pfa,
+                                      params=params_for_source(source.kind, source.sample_rate_hz))
         self.fft_size = self.detector.fft_size
         self.tracker = Tracker(ids=ids)
         self.evaluation = LiveEvaluation(source) if source.kind == "simulator" else None
