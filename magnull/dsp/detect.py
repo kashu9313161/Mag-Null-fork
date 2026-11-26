@@ -40,6 +40,104 @@ class Burst:
         return self.end_s - self.start_s
 
 
+@dataclass(frozen=True)
+class BinParams:
+    """DetectorParams converted to cells for one sample rate and FFT size."""
+    fft_size: int
+    guard_bins: int
+    train_bins: int
+    train_rows: int
+    min_cells: int
+    bridge_rows: int
+    bridge_bins: int
+    wide_factor: int | None
+    wide_guard_bins: int
+    wide_train_bins: int
+
+
+@dataclass(frozen=True)
+class DetectorParams:
+    """Detector settings in physical units (Hz and seconds), not FFT bins.
+
+    A bin is fs / N wide and a spectrogram row lasts N / fs, so a width given in
+    bins means something different at every sample rate. Stating the widths in Hz
+    and seconds ties them to the signals being looked for; `in_bins` converts them
+    for whatever sample rate the source delivers.
+
+    Minimum burst size is a time-bandwidth AREA in Hz*s. One FFT cell is
+    (fs / N) Hz x (N / fs) s = exactly 1 Hz*s at any rate, so "6 cells" and
+    "6 Hz*s" are the same rule -- which is also why the noise false-alarm
+    statistics (counted per cell) do not change with the FFT size.
+    """
+    name: str
+    target_bin_hz: float        # FFT size is the power of two closest to fs / this
+    guard_hz: float             # fine CFAR guard on each side
+    train_hz: float             # fine CFAR training band on each side
+    train_time_s: float         # training rows above and below
+    min_area_hz_s: float        # smallest burst kept (time-bandwidth area)
+    bridge_time_s: float        # fragment bridging, time
+    bridge_hz: float            # fragment bridging, frequency
+    wide_bin_hz: float | None   # coarse bin of the wide pass; None disables it
+    wide_guard_hz: float
+    wide_train_hz: float
+    pfa: float = 1e-6
+
+    def fft_size(self, sample_rate_hz: float) -> int:
+        return int(2 ** max(8, round(np.log2(sample_rate_hz / self.target_bin_hz))))
+
+    def in_bins(self, sample_rate_hz: float, fft_size: int | None = None) -> BinParams:
+        n = fft_size or self.fft_size(sample_rate_hz)
+        bin_hz, row_s = sample_rate_hz / n, n / sample_rate_hz
+
+        def cells(x: float, unit: float) -> int:
+            return max(1, int(round(x / unit)))
+
+        factor = None
+        if self.wide_bin_hz:
+            # Coarse bins must tile the FFT exactly: nearest power-of-two factor.
+            factor = int(2 ** max(1, round(np.log2(self.wide_bin_hz / bin_hz))))
+            factor = factor if n % factor == 0 else None
+        coarse_hz = bin_hz * (factor or 1)
+        return BinParams(
+            fft_size=n,
+            guard_bins=cells(self.guard_hz, bin_hz),
+            train_bins=cells(self.train_hz, bin_hz),
+            train_rows=cells(self.train_time_s, row_s),
+            min_cells=cells(self.min_area_hz_s, bin_hz * row_s),
+            bridge_rows=cells(self.bridge_time_s, row_s),
+            bridge_bins=cells(self.bridge_hz, bin_hz),
+            wide_factor=factor,
+            wide_guard_bins=cells(self.wide_guard_hz, coarse_hz),
+            wide_train_bins=cells(self.wide_train_hz, coarse_hz))
+
+
+# 2.4 GHz-band profile. These are the P3/P5 bin defaults (guard 24, train 16,
+# 2 training rows, min 6 cells, wide pass 16 bins / guard 20 / train 6) at
+# 20 MS/s with a 1024-point FFT -- the settings every simulator test was tuned
+# and validated with -- written in Hz and seconds. They are sized for the
+# simulator's ILLUSTRATIVE emitters (~0.5 MHz hops, ms-long bursts, ~10 MHz OFDM).
+WIDEBAND_2G4 = DetectorParams(
+    name="wideband 2.4 GHz", target_bin_hz=20e6 / 1024,
+    guard_hz=468_750.0, train_hz=312_500.0, train_time_s=102.4e-6,
+    min_area_hz_s=6.0, bridge_time_s=102.4e-6, bridge_hz=20e6 / 1024,
+    wide_bin_hz=312_500.0, wide_guard_hz=6.25e6, wide_train_hz=1.875e6)
+
+# Narrowband profile for the RTL-SDR (2.4 MS/s). These are the same bin defaults
+# at 2.4 MS/s with a 1024-point FFT, i.e. exactly what P4.5 ran, carried over in
+# physical units so RTL-SDR behaviour is unchanged. Not tuned to any signal.
+NARROWBAND = DetectorParams(
+    name="narrowband (RTL-SDR)", target_bin_hz=2.4e6 / 1024,
+    guard_hz=56_250.0, train_hz=37_500.0, train_time_s=2 * 1024 / 2.4e6,
+    min_area_hz_s=6.0, bridge_time_s=2 * 1024 / 2.4e6, bridge_hz=2.4e6 / 1024,
+    wide_bin_hz=37_500.0, wide_guard_hz=750_000.0, wide_train_hz=225_000.0)
+
+
+def params_for_rate(sample_rate_hz: float) -> DetectorParams:
+    """Wide captures (>= 10 MS/s: the simulator and 2.4 GHz recordings) use the
+    2.4 GHz profile; narrow ones (the RTL-SDR's 2.4 MS/s) the narrowband one."""
+    return WIDEBAND_2G4 if sample_rate_hz >= 10e6 else NARROWBAND
+
+
 def cfar_alpha(n_train: int, pfa: float) -> float:
     """CA-CFAR threshold multiplier for `n_train` training cells.
 
@@ -142,7 +240,8 @@ def wide_cfar(power_lin: np.ndarray, factor: int = 16, guard_bins: int = 20,
 
 def detect_cells(power_lin: np.ndarray, guard_bins: int = 24, train_bins: int = 16,
                  train_rows: int = 2, pfa: float = 1e-6,
-                 wide_factor: int | None = 16) -> tuple[np.ndarray, np.ndarray]:
+                 wide_factor: int | None = 16, wide_guard_bins: int = 20,
+                 wide_train_bins: int = 6) -> tuple[np.ndarray, np.ndarray]:
     """Fine CA-CFAR plus (unless wide_factor is None) the wide pass, merged.
 
     Inside wide regions the fine noise estimate is inflated by the burst itself,
@@ -151,7 +250,8 @@ def detect_cells(power_lin: np.ndarray, guard_bins: int = 24, train_bins: int = 
     det, noise = ca_cfar(power_lin, guard_bins, train_bins, train_rows, pfa)
     if wide_factor is None or power_lin.shape[1] % wide_factor:
         return det, noise
-    wide, wide_noise = wide_cfar(power_lin, factor=wide_factor, train_rows=train_rows,
+    wide, wide_noise = wide_cfar(power_lin, factor=wide_factor, guard_bins=wide_guard_bins,
+                                 train_bins=wide_train_bins, train_rows=train_rows,
                                  pfa=pfa, min_width_bins=2 * guard_bins + 1)
     return det | wide, np.where(wide, wide_noise, noise)
 

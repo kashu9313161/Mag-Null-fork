@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from magnull.dsp.detect import Burst, detect_cells, segment_bursts
+from magnull.dsp.detect import Burst, DetectorParams, detect_cells, params_for_rate, segment_bursts
 from magnull.dsp.spectrogram import compute_spectrogram
 
 
@@ -44,11 +44,17 @@ def _join(a: Burst, b: Burst) -> Burst:
 class BlockDetector:
     """Spectrogram -> two-pass CFAR -> bursts, one block at a time, stitched."""
 
-    def __init__(self, sample_rate_hz: float, fft_size: int = 1024, pfa: float = 1e-6):
+    def __init__(self, sample_rate_hz: float, fft_size: int | None = None,
+                 pfa: float | None = None, params: DetectorParams | None = None):
+        """Detector settings come from `params` in Hz and seconds (default: the
+        profile for this sample rate) and are converted to bins here. `fft_size`
+        overrides the profile's choice; `pfa` overrides its false-alarm rate."""
         self.fs = sample_rate_hz
-        self.fft_size = fft_size
-        self.pfa = pfa
-        self.row_dt = fft_size / sample_rate_hz
+        self.params = params or params_for_rate(sample_rate_hz)
+        self.bins = self.params.in_bins(sample_rate_hz, fft_size)
+        self.fft_size = self.bins.fft_size
+        self.pfa = self.params.pfa if pfa is None else pfa
+        self.row_dt = self.fft_size / sample_rate_hz
         self._held: list[Burst] = []
 
     def process(self, iq: np.ndarray, t0_s: float) -> BlockResult:
@@ -57,8 +63,12 @@ class BlockDetector:
         iq = iq - iq.mean()
         times, freqs, power_db = compute_spectrogram(iq, self.fs, self.fft_size)
         power = 10 ** (power_db / 10)
-        det, noise = detect_cells(power, pfa=self.pfa)
-        local = segment_bursts(det, power, noise, times, freqs, self.row_dt)
+        b = self.bins
+        det, noise = detect_cells(power, b.guard_bins, b.train_bins, b.train_rows, self.pfa,
+                                  b.wide_factor, b.wide_guard_bins, b.wide_train_bins)
+        local = segment_bursts(det, power, noise, times, freqs, self.row_dt,
+                               min_cells=b.min_cells, bridge_rows=b.bridge_rows,
+                               bridge_bins=b.bridge_bins)
         bursts = [replace(b, start_s=b.start_s + t0_s, end_s=b.end_s + t0_s) for b in local]
         block_end = t0_s + (times[-1] + self.row_dt / 2 if len(times) else 0.0)
 

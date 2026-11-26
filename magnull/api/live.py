@@ -51,7 +51,7 @@ MAX_BLOCK_SAMPLES = 1_200_000     # 0.5 s at 2.4 MS/s; bounds the work done per 
 @dataclass
 class LiveConfig:
     site: Site = field(default_factory=lambda: DEFAULT_SITE)
-    fft_size: int = 1024
+    fft_size: int | None = None         # None: chosen per source from the detector profile
     display_bins: int = 256
     frame_rate_hz: float = 10.0
     pfa: float = 1e-6
@@ -92,6 +92,19 @@ def open_source(spec: SourceSpec, cfg: LiveConfig) -> SignalSource:
                             sample_rate_hz=spec.sample_rate_hz, gain_db=spec.gain_db)
     if spec.kind == "replay":
         from magnull.sources.replay import FileReplaySource         # noqa: PLC0415
+        if spec.recording:
+            from magnull.sources.recordings import RECORDINGS        # noqa: PLC0415
+            rec = RECORDINGS.get(spec.recording)
+            if rec is None:
+                raise SourceUnavailable(f"unknown recording {spec.recording!r}")
+            if not rec.data_path(cfg.data_dir).is_file():
+                raise SourceUnavailable(
+                    f"{rec.title} is not downloaded yet: run "
+                    f"`python -m scripts.fetch_recording --id {rec.id}` (writes to "
+                    f"{cfg.data_dir}/recordings/, {rec.size_bytes / 1e6:.0f} MB)")
+            src = FileReplaySource.from_sigmf(rec.meta_path(cfg.data_dir), label=rec.title)
+            src.recording = rec
+            return src
         if not spec.path:
             raise SourceUnavailable("replay needs a file path under the data directory")
         root = cfg.data_dir.resolve()
@@ -138,6 +151,7 @@ class Pipeline:
         self.source = source
         self.timing = timing
         self.detector = BlockDetector(source.sample_rate_hz, cfg.fft_size, cfg.pfa)
+        self.fft_size = self.detector.fft_size
         self.tracker = Tracker(ids=ids)
         self.evaluation = LiveEvaluation(source) if source.kind == "simulator" else None
         self.lock = threading.Lock()
@@ -296,11 +310,11 @@ class LiveSession:
 
     def public_config(self, time_ratio: float | None) -> Config:
         """What a client needs to draw this session's frames (served at /config)."""
-        cfg, fs = self.cfg, self.source.sample_rate_hz
-        bin_hz = fs / cfg.fft_size
-        group = cfg.fft_size // cfg.display_bins
+        cfg, fs, n = self.cfg, self.source.sample_rate_hz, self.pipeline.fft_size
+        bin_hz = fs / n
+        group = n // cfg.display_bins
         return Config(
-            site=cfg.site, sample_rate_hz=fs, fft_size=cfg.fft_size,
+            site=cfg.site, sample_rate_hz=fs, fft_size=n,
             display_bins=cfg.display_bins,
             freq_start_hz=-fs / 2 + bin_hz * (group - 1) / 2,
             freq_step_hz=bin_hz * group, frame_rate_hz=cfg.frame_rate_hz,
