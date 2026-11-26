@@ -6,6 +6,7 @@ import { CoveragePanel, SourcePanel } from "./components/LiveRfPanel";
 import { Spectrum } from "./components/Spectrum";
 import { Waterfall } from "./components/Waterfall";
 import { useLive } from "./useLive";
+import { useWatchCentre } from "./useWatchCentre";
 import { BACKEND_HINT, DEFAULT_COVERAGE_INPUTS, useCoverage, useSource } from "./useSource";
 
 const STATUS_TEXT = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting" };
@@ -18,6 +19,7 @@ export function App() {
   const [inputs, setInputs] = useState(DEFAULT_COVERAGE_INPUTS);
   const tunedHz = source.status?.centre_freq_hz || undefined;
   const coverage = useCoverage(page === "live", inputs, tunedHz);
+  const watch = useWatchCentre(page === "live", config?.site ?? null);
 
   const tuned = (frame?.centre_freq_hz ?? 0) > 0;
   const slowMotion = config ? 1 / config.frame_rate_hz / config.signal_s_per_frame : null;
@@ -78,7 +80,13 @@ export function App() {
       {status === "reconnecting" && <p className="warn banner">{BACKEND_HINT}</p>}
 
       <main className="layout">
-        <Globe config={config} frame={frame} coverage={page === "live" ? coverage : null} />
+        <Globe
+          config={config}
+          frame={frame}
+          coverage={page === "live" ? coverage : null}
+          page={page}
+          watch={page === "live" ? watch : null}
+        />
 
         {page === "console" ? (
           <aside className="panels">

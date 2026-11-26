@@ -1,31 +1,50 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Cesium from "cesium";
 import "cesium/Build/Cesium/Widgets/widgets.css";
 import type { Config, Coverage, Frame } from "../types";
+import type { WatchCentre } from "../useWatchCentre";
 import { circlePoints } from "./geo";
+import { loadIndiaBorder, loadZones, ZONE_NOTE, ZONE_STYLE, type ZoneType } from "./mapLayers";
 
 const ION_TOKEN = import.meta.env.VITE_CESIUM_ION_TOKEN as string | undefined;
 const TRAIL_POINTS = 90; // ~9 s at 10 Hz
+const WATCH_RADIUS_M = 6000; // fixed display area on Live RF, NOT a detection range
+// Whole country framed on the Console tab (lon/lat degrees, with a small margin).
+const INDIA_VIEW = Cesium.Rectangle.fromDegrees(67.5, 5.5, 98.0, 37.5);
 
 interface Props {
   config: Config | null;
   frame: Frame | null;
-  /** Free-space coverage ESTIMATE to draw around the site (Live RF page), or null. */
+  /** Free-space coverage ESTIMATE to draw (Live RF page), or null. */
   coverage?: Coverage | null;
+  /** Which tab is showing: the Console frames India, Live RF frames the watch area. */
+  page: "console" | "live";
+  /** Centre of the 6 km watch area (browser location or sensor site). */
+  watch?: WatchCentre | null;
 }
 
-/** 3D globe: sensor site, SIMULATION-TRUTH emitter markers with short trails (simulator
- *  source only), and optionally a computed coverage estimate with a 6 km ring.
+/** 3D globe.
+ *  Console: whole Earth -> fly to India; India border (Natural Earth, India point of
+ *  view) and ILLUSTRATIVE Digital Sky-style zones, with a legend and toggles.
+ *  Live RF: a fixed 6 km watch area (outside dimmed) and the coverage ESTIMATE.
+ *  Both: sensor site and, for the simulator only, SIMULATION-TRUTH markers.
  *  No ion token -> OpenStreetMap imagery on the plain ellipsoid.
  *  Token set     -> Cesium World Terrain + OSM 3D buildings. */
-export function Globe({ config, frame, coverage = null }: Props) {
+export function Globe({ config, frame, coverage = null, page, watch = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const groundRef = useRef(0); // terrain height at the site (0 on the ellipsoid)
   type TruthMarker = { entity: Cesium.Entity; line: Cesium.Entity; trail: Cesium.Cartesian3[] };
   const truth = useRef(new Map<string, TruthMarker>()); // simulator-truth markers per emitter
   const overlay = useRef<Cesium.CustomDataSource | null>(null); // coverage, survives removeAll()
-  const fittedRange = useRef(0);
+  const layers = useRef<{
+    india: Cesium.CustomDataSource;
+    zones: Cesium.CustomDataSource;
+    watch: Cesium.CustomDataSource;
+  } | null>(null);
+  const [showBorder, setShowBorder] = useState(true);
+  const [showZones, setShowZones] = useState(true);
+  const [ready, setReady] = useState(false);
 
   // Create the viewer once.
   useEffect(() => {
@@ -59,6 +78,17 @@ export function Globe({ config, frame, coverage = null }: Props) {
     viewerRef.current = viewer;
     overlay.current = new Cesium.CustomDataSource("coverage");
     viewer.dataSources.add(overlay.current);
+    layers.current = {
+      india: new Cesium.CustomDataSource("india-border"),
+      zones: new Cesium.CustomDataSource("zones"),
+      watch: new Cesium.CustomDataSource("watch-area"),
+    };
+    for (const ds of Object.values(layers.current)) viewer.dataSources.add(ds);
+    loadIndiaBorder(layers.current.india).catch((e) => console.error("India border:", e));
+    loadZones(layers.current.zones).catch((e) => console.error("zones:", e));
+    // Start on the whole Earth; the camera effect below then flies in.
+    viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(80, 20, 22_000_000) });
+    setReady(true);
 
     if (ION_TOKEN) {
       Cesium.createWorldTerrainAsync().then((terrain) => {
@@ -74,9 +104,9 @@ export function Globe({ config, frame, coverage = null }: Props) {
       viewer.destroy();
       viewerRef.current = null;
       overlay.current = null;
-      fittedRange.current = 0;
+      layers.current = null;
       truth.current.clear();
-
+      setReady(false);
     };
   }, []);
 
@@ -92,7 +122,6 @@ export function Globe({ config, frame, coverage = null }: Props) {
       groundRef.current = ground;
       viewer.entities.removeAll();
 
-
       viewer.entities.add({
         position: Cesium.Cartesian3.fromDegrees(lon, lat, ground),
         point: { pixelSize: 10, color: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 2 },
@@ -104,18 +133,11 @@ export function Globe({ config, frame, coverage = null }: Props) {
           backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
           pixelOffset: new Cesium.Cartesian2(0, -28),
           verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 400_000),
         },
       });
 
       truth.current.clear(); // truth markers are created lazily per emitter
-
-      // Keep the coverage framing if an estimate is on screen (source switch on Live RF).
-      if (fittedRange.current > 0) return;
-      viewer.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(lon, lat - 0.05, ground + 4200),
-        orientation: { heading: 0, pitch: Cesium.Math.toRadians(-38), roll: 0 },
-        duration: 1.5,
-      });
     };
 
     if (ION_TOKEN) {
@@ -159,6 +181,7 @@ export function Globe({ config, frame, coverage = null }: Props) {
             backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
             pixelOffset: new Cesium.Cartesian2(0, -24),
             verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+            distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 120_000),
           },
         });
         const line = viewer.entities.add({
@@ -179,81 +202,149 @@ export function Globe({ config, frame, coverage = null }: Props) {
     }
   }, [frame, config]);
 
-  // Coverage estimate: soft filled area out to the computed range, plus a dashed
-  // 6 km reference ring. Deliberately plain: no crosshairs, no sectors.
+  // Coverage ESTIMATE: soft filled area out to the computed range. Drawn around the
+  // watch centre; the range comes from the backend link budget. Separate from the
+  // fixed 6 km watch area. Deliberately plain: no crosshairs, no sectors.
   useEffect(() => {
-    const viewer = viewerRef.current;
     const ds = overlay.current;
-    if (!viewer || !ds) return;
+    if (!ds) return;
     ds.entities.removeAll();
-    if (!coverage) {
-      fittedRange.current = 0;
-      return;
-    }
-    const { lat, lon } = coverage.site;
+    if (!coverage) return;
+    const { lat, lon } = watch ?? coverage.site;
     const cyan = Cesium.Color.fromCssColorString("#7dd3e8");
-    const toCart = (pts: [number, number][]) =>
-      pts.map(([la, lo]) => Cesium.Cartesian3.fromDegrees(lo, la));
-    const area = toCart(circlePoints(lat, lon, coverage.range_m));
-    const ring = toCart(circlePoints(lat, lon, coverage.reference_m));
-    const labelStyle = {
-      font: "600 12px 'IBM Plex Mono', ui-monospace, monospace",
-      showBackground: true,
-      backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
-      verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    };
-
+    const area = circlePoints(lat, lon, coverage.range_m).map(([la, lo]) => Cesium.Cartesian3.fromDegrees(lo, la));
     ds.entities.add({ polygon: { hierarchy: area, material: cyan.withAlpha(0.1) } });
     ds.entities.add({
-      polyline: { positions: [...area, area[0]], width: 2, material: cyan.withAlpha(0.8), clampToGround: true },
-    });
-    ds.entities.add({
       polyline: {
-        positions: [...ring, ring[0]],
+        positions: [...area, area[0]],
         width: 2,
-        clampToGround: true,
-        material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.WHITE.withAlpha(0.85), dashLength: 14 }),
+        material: new Cesium.PolylineDashMaterialProperty({ color: cyan.withAlpha(0.8), dashLength: 10 }),
       },
     });
-    const north = (r: number) => circlePoints(lat, lon, r, 1)[0];
-    const [rl, ro] = north(coverage.reference_m);
-    ds.entities.add({
-      position: Cesium.Cartesian3.fromDegrees(ro, rl),
-      label: { ...labelStyle, text: `${(coverage.reference_m / 1000).toFixed(0)} km reference ring`, fillColor: Cesium.Color.WHITE },
-    });
-    const [cl, co] = north(coverage.range_m);
+    const [cl, co] = circlePoints(lat, lon, coverage.range_m, 1)[0];
     ds.entities.add({
       position: Cesium.Cartesian3.fromDegrees(co, cl),
       label: {
-        ...labelStyle,
-        text: `ESTIMATE — free space, no terrain, assumed emitter
-range ≈ ${(coverage.range_m / 1000).toFixed(1)} km (${coverage.limited_by})`,
+        text: `ESTIMATE — free space, no terrain, assumed emitter\nrange ≈ ${(coverage.range_m / 1000).toFixed(1)} km (${coverage.limited_by})`,
+        font: "600 12px 'IBM Plex Mono', ui-monospace, monospace",
         fillColor: cyan,
-        pixelOffset: new Cesium.Cartesian2(0, -4),
+        showBackground: true,
+        backgroundColor: Cesium.Color.BLACK.withAlpha(0.7),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
+  }, [coverage, watch?.lat, watch?.lon]);
 
-    // Re-frame the camera when the drawn range changes noticeably.
-    const span = Math.max(coverage.range_m, coverage.reference_m);
-    if (Math.abs(span - fittedRange.current) > 0.15 * span) {
-      fittedRange.current = span;
+  // Live RF: the fixed 6 km watch area, with everything outside it dimmed.
+  useEffect(() => {
+    const ds = layers.current?.watch;
+    if (!ds) return;
+    ds.entities.removeAll();
+    if (!watch) return;
+    const ring = circlePoints(watch.lat, watch.lon, WATCH_RADIUS_M).map(([la, lo]) =>
+      Cesium.Cartesian3.fromDegrees(lo, la),
+    );
+    const d = 4; // dim a box this many degrees around the centre, minus the circle
+    const box = Cesium.Cartesian3.fromDegreesArray([
+      watch.lon - d, watch.lat - d, watch.lon + d, watch.lat - d,
+      watch.lon + d, watch.lat + d, watch.lon - d, watch.lat + d,
+    ]);
+    ds.entities.add({
+      polygon: {
+        hierarchy: new Cesium.PolygonHierarchy(box, [new Cesium.PolygonHierarchy(ring)]),
+        material: Cesium.Color.BLACK.withAlpha(0.62),
+      },
+    });
+    ds.entities.add({
+      polyline: { positions: [...ring, ring[0]], width: 3, material: Cesium.Color.WHITE.withAlpha(0.95) },
+    });
+    const [nl, no] = circlePoints(watch.lat, watch.lon, WATCH_RADIUS_M, 1)[0];
+    ds.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(no, nl),
+      label: {
+        text: "6 km watch area\nfixed display area — not a detection range",
+        font: "600 12px 'IBM Plex Mono', ui-monospace, monospace",
+        fillColor: Cesium.Color.WHITE,
+        showBackground: true,
+        backgroundColor: Cesium.Color.BLACK.withAlpha(0.75),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    });
+    ds.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(watch.lon, watch.lat),
+      point: { pixelSize: 9, color: Cesium.Color.fromCssColorString("#22d3ee"), outlineColor: Cesium.Color.BLACK, outlineWidth: 2 },
+    });
+  }, [watch?.lat, watch?.lon, ready]);
+
+  // Layer visibility per tab and per toggle.
+  useEffect(() => {
+    const l = layers.current;
+    if (!l) return;
+    l.india.show = page === "console" && showBorder;
+    l.zones.show = page === "console" && showZones;
+    l.watch.show = page === "live";
+    if (overlay.current) overlay.current.show = page === "live";
+  }, [page, showBorder, showZones, ready]);
+
+  // Camera: Console flies from the whole Earth to India (3 s); Live RF fits the
+  // 6 km watch area, seen from straight above.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !ready) return;
+    if (page === "console") {
+      viewer.camera.flyTo({ destination: INDIA_VIEW, duration: 3 });
+    } else if (watch) {
       viewer.camera.flyToBoundingSphere(
-        new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon, lat), span * 1.15),
-        { duration: 1.2, offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-60), span * 2.6) },
+        new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(watch.lon, watch.lat), WATCH_RADIUS_M),
+        { duration: 1.5, offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-90), WATCH_RADIUS_M * 3.2) },
       );
     }
-  }, [coverage]);
+  }, [page, watch?.lat, watch?.lon, ready]);
 
   const simulated = (frame?.sim_truth_tracks?.length ?? 0) > 0;
   return (
     <div className="globe">
       <div ref={host} className="globe-canvas" />
+      {page === "console" && (
+        <div className="map-legend">
+          <label>
+            <input type="checkbox" checked={showBorder} onChange={(e) => setShowBorder(e.target.checked)} />
+            India border <span className="muted">(Natural Earth, India point of view)</span>
+          </label>
+          <label>
+            <input type="checkbox" checked={showZones} onChange={(e) => setShowZones(e.target.checked)} />
+            Zones <span className="muted">(DGCA Digital Sky terms)</span>
+          </label>
+          {showZones && (
+            <ul>
+              {(Object.keys(ZONE_STYLE) as ZoneType[]).map((t) => (
+                <li key={t}>
+                  <i className={`swatch swatch-${t.toLowerCase()}`} />
+                  {ZONE_STYLE[t].label} <span className="muted">· {ZONE_STYLE[t].pattern}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {showZones && <p className="zone-note">{ZONE_NOTE}</p>}
+        </div>
+      )}
       <div className="globe-note">
-        {coverage ? (
+        {page === "live" && watch && (
+          <p className="watch-src">
+            <span className="tag tag-cyan">6 km WATCH AREA</span>
+            Centred on{" "}
+            {watch.source === "browser"
+              ? `your browser location (±${Math.round(watch.accuracy_m ?? 0)} m)`
+              : `the configured sensor site (${watch.reason})`}
+            : {watch.lat.toFixed(4)}°, {watch.lon.toFixed(4)}°. A fixed display area, not a detection range.
+          </p>
+        )}
+        {page === "live" && coverage ? (
           <>
             <span className="tag tag-cyan">ESTIMATE</span>
-            Shaded area: free-space detection range for an assumed emitter (inputs at right,
+            Dashed cyan area: free-space detection range for an assumed emitter (inputs at right,
             all illustrative). No terrain, buildings or foliage. Not a map of transmitters:
             one receiver cannot locate emitters (multi-sensor geolocation is a later phase).
           </>

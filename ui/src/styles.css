@@ -126,3 +126,22 @@ button:disabled { opacity: 0.5; cursor: wait; }
 code { font: 11px var(--mono); }
 
 .warn.banner { margin: 0; padding: 6px 20px; border-bottom: 1px solid var(--rule); font: 12px var(--mono); }
+
+/* P5.6 map layers: legend + toggles (Console), watch-area note (Live RF) */
+.map-legend {
+  position: absolute; top: 40px; left: 14px; max-width: 330px; padding: 10px 12px;
+  background: rgba(11, 11, 10, 0.88); border: 1px solid var(--rule); font-size: 12px;
+}
+.map-legend label { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.map-legend ul { list-style: none; margin: 6px 0 4px; padding: 0; }
+.map-legend li { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.map-legend .muted { color: var(--muted); }
+.zone-note { margin: 6px 0 0; font: 600 11px var(--mono); color: var(--warn); }
+.swatch { display: inline-block; width: 26px; height: 14px; flex: none; }
+.swatch-red {
+  border: 2px solid #D55E00;
+  background: repeating-linear-gradient(90deg, rgba(213, 94, 0, 0.6) 0 3px, rgba(213, 94, 0, 0.1) 3px 6px);
+}
+.swatch-yellow { border: 2px dashed #F0E442; background: rgba(240, 228, 66, 0.2); }
+.swatch-green { border: 2px dotted #009E73; background: rgba(0, 158, 115, 0.2); }
+.watch-src { margin: 0 0 6px; color: var(--ink); }
