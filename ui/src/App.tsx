@@ -6,7 +6,7 @@ import { CoveragePanel, SourcePanel } from "./components/LiveRfPanel";
 import { Spectrum } from "./components/Spectrum";
 import { Waterfall } from "./components/Waterfall";
 import { useLive } from "./useLive";
-import { DEFAULT_COVERAGE_INPUTS, useCoverage, useSource } from "./useSource";
+import { BACKEND_HINT, DEFAULT_COVERAGE_INPUTS, useCoverage, useSource } from "./useSource";
 
 const STATUS_TEXT = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting" };
 type Page = "console" | "live";
@@ -74,6 +74,8 @@ export function App() {
           {tuned && <span>{(frame!.centre_freq_hz / 1e6).toFixed(3)} MHz</span>}
         </div>
       </header>
+
+      {status === "reconnecting" && <p className="warn banner">{BACKEND_HINT}</p>}
 
       <main className="layout">
         <Globe config={config} frame={frame} coverage={page === "live" ? coverage : null} />

@@ -12,6 +12,15 @@ async function send<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
+export const BACKEND_HINT =
+  "Backend not reachable on 127.0.0.1:8765. Start it from the repo root: " +
+  "uvicorn magnull.api.app:app --port 8765";
+
+/** The Vite dev proxy answers 500/502/504 when nothing is serving on 8765. */
+function httpError(status: number): string {
+  return [500, 502, 503, 504].includes(status) ? `${BACKEND_HINT} (HTTP ${status})` : `GET /source: HTTP ${status}`;
+}
+
 /** Polls GET /source while `active`, and exposes the receiving controls:
  *  select a source, set centre frequency, set gain. Nothing here transmits. */
 export function useSource(active: boolean) {
@@ -24,7 +33,7 @@ export function useSource(active: boolean) {
     let stopped = false;
     const poll = () =>
       fetch("/source")
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`GET /source: HTTP ${r.status}`))))
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(httpError(r.status)))))
         .then((s: SourceStatus) => !stopped && setStatus(s))
         .catch((e: Error) => !stopped && setError(e.message));
     poll();

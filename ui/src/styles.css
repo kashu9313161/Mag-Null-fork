@@ -124,3 +124,5 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .rec-card .cite { color: var(--muted); font-size: 11px; }
 .rec-card a { color: var(--cyan); }
 code { font: 11px var(--mono); }
+
+.warn.banner { margin: 0; padding: 6px 20px; border-bottom: 1px solid var(--rule); font: 12px var(--mono); }
