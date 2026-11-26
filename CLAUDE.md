@@ -48,7 +48,7 @@ must be able to explain every module in an interview. Clarity beats cleverness.
 ## Target layout
 ```
 magnull/
-  sources/    signal sources behind one interface: simulator, file replay, RTL-SDR (done)
+  sources/    signal sources behind one interface: simulator, file replay (cu8/ci16/cf32, SigMF), RTL-SDR, public recordings (done)
   dsp/        spectrum, spectrogram + noise floor, detect (CFAR, bursts), features (all done)
   ml/         datasets, training, grouped evaluation, inference (ONNX)
   tracking/   contacts from bursts: association, lifecycle, hop profile, alerts
@@ -67,6 +67,7 @@ tests/  scripts/  docs/
 - [x] P4.5 Live RF: source interface + replay + RTL-SDR (receive only), switchable/tunable via REST, measured time ratio, free-space coverage estimate + 6 km ring, "Live RF" console tab — `magnull/sources/`, `magnull/geo/propagation.py`
 Plan from P5 onward: `docs/PLAN.md` (supersedes the old P5-P10 list).
 - [x] P5 Contacts from RF: demo scene, wideband detection fix, association + lifecycle, hop profile, alerts, eval module, contacts API — `magnull/tracking/`, `magnull/eval/`, `magnull/dsp/blocks.py`
+- [x] P5.5 Real drone RF from a public recording: Tampere Parrot Mambo control clip (CC BY 4.0) fetched + MD5-verified as SigMF, streaming int16 replay, detector widths in Hz/s, REPLAY preset with citation, results in `docs/results/p5_5_tampere_mambo.md` — `magnull/sources/recordings.py`, `scripts/fetch_recording.py`, `scripts/analyse_recording.py`
 - [ ] P6 Operator console: contacts rail, inspector, per-contact RF views, alerts strip, evaluation overlay
 - [ ] P7 Workflow, history, evidence: risk score, alert rules, operator workflow, SQLite, SigMF evidence, replay
 - [ ] P8 ML classification: public datasets, baseline + CNN, ONNX, grouped evaluation, calibration, unknown/OOD

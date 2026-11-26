@@ -177,6 +177,48 @@ To see it, `python -m scripts.plot_contacts --seconds 0.3 --snr 10` draws the
 demo scene's spectrogram with bursts boxed and coloured by contact, and prints
 the evaluation scores in the title.
 
+## Real drone RF from a public recording (Phase 5.5)
+
+No SDR is needed for this: a public recording of a real drone link is replayed
+through the same pipeline (replay source -> spectrum -> CA-CFAR -> bursts ->
+contacts) as live IQ.
+
+**The recording.** `Parrot_mambo_control_2G.bin` from the Tampere University
+dataset: a control-link recording of a Parrot Mambo drone in the 2.4 GHz band,
+made in an anechoic chamber. Interleaved 16-bit I/Q, 120 MS/s centred on
+2.44 GHz, 1 s, 480,000,000 bytes, MD5 `235009c8257190ab341715fa5bc28c8c`
+(all as stated in the dataset record).
+
+> Attribution (CC BY 4.0): Miika Vuorenmaa, Jaakko Marin, Mikko Heino, Matias
+> Turunen, Taneli Riihonen. "Radio-Frequency Control and Video Signal Recordings
+> of Drones". Zenodo, 2020. https://doi.org/10.5281/zenodo.4264467. Licensed
+> under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+
+```powershell
+python -m scripts.fetch_recording
+```
+
+This downloads only that file into `data/recordings/` (gitignored, never
+committed), checks the byte count and MD5, and writes a SigMF sidecar
+(`.sigmf-meta`) with the sample rate, centre frequency, source URL, licence and
+citation. The samples are already in a SigMF type (`ci16_le`), so the bytes are
+kept unchanged as `.sigmf-data`.
+
+Then, in the console, open **Live RF** and press the **REPLAY** preset
+"Public drone recording — Tampere, Parrot Mambo control link". The citation is
+shown with it. The replay source streams 10 ms blocks from disk and converts
+int16 to complex64 per block, so the file is never loaded whole.
+
+**Results.** `python -m scripts.analyse_recording` runs the whole file and writes
+[docs/results/p5_5_tampere_mambo.md](docs/results/p5_5_tampere_mambo.md):
+an FFT-size survey, contacts with measured hop interval, bandwidth and centre,
+peak memory, and a comparison limited to what the dataset itself states.
+
+**Detector settings are now in Hz and seconds** (`DetectorParams` in
+`magnull/dsp/detect.py`), converted to bins for each source's sample rate. At
+120 MS/s the 2.4 GHz profile picks an 8192-point FFT (14.6 kHz bins, 68 us
+rows); the simulator and RTL-SDR keep exactly their previous settings.
+
 ## Tests
 
 ```powershell
