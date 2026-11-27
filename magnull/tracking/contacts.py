@@ -361,6 +361,14 @@ class Tracker:
         return new_alerts
 
     # ------------------------------------------------------------------ output
+    def resolve(self, contact_id: str) -> str:
+        """Follow merges: the ID that a (possibly retired) contact ID now lives under."""
+        seen = set()
+        while contact_id in self.merged and contact_id not in seen:
+            seen.add(contact_id)
+            contact_id = self.merged[contact_id]
+        return contact_id
+
     def find(self, contact_id: str) -> Contact | None:
         return next((c for c in itertools.chain(self.active, self.lost)
                      if c.id == contact_id), None)

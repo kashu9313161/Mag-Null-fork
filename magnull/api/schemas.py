@@ -45,6 +45,9 @@ class BurstOut(BaseModel):
     bandwidth_hz: float
     snr_db: float
     peak_power_db: float
+    contact_id: str | None = Field(
+        None, description="Contact the tracker assigned this burst to (merges resolved); "
+                          "computed by the pipeline from measurements only")
 
 
 class Position(BaseModel):

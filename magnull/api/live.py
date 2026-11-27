@@ -180,6 +180,7 @@ class Pipeline:
                         if lo <= b.start_s < hi or (k == 0 and b.start_s < lo)]
                 tracked = [TrackedBurst.from_burst(b, centre_freq_hz) for b in mine]
                 pairs, alerts = self.tracker.update(tracked, now_s=hi)
+                owner = {id(tb): self.tracker.resolve(cid) for tb, cid in pairs}
                 snaps = self.tracker.snapshots(hi)
                 ev = tracks = None
                 if self.evaluation is not None:
@@ -195,7 +196,9 @@ class Pipeline:
                     noise_floor_db=floor,
                     bursts=[BurstOut(start_s=b.start_s, end_s=b.end_s, freq_hz=b.freq_hz,
                                      bandwidth_hz=b.bandwidth_hz, snr_db=round(b.snr_db, 1),
-                                     peak_power_db=round(b.peak_power_db, 1)) for b in mine],
+                                     peak_power_db=round(b.peak_power_db, 1),
+                                     contact_id=owner.get(id(tb)))
+                            for b, tb in zip(mine, tracked)],
                     contacts=snaps, alerts=[vars(a) for a in (retune_alerts + alerts)],
                     eval=ev, sim_truth_tracks=tracks))
                 retune_alerts = []
