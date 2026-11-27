@@ -72,6 +72,11 @@ export function bandLabel(hz: number, tuned: boolean): string {
   return `${(hz / 1e6).toFixed(3)} MHz`;
 }
 
+/** Compact band for the rail: absolute MHz when tuned, else the offset. */
+export function bandShort(hz: number, tuned: boolean): string {
+  return tuned ? `${(hz / 1e6).toFixed(1)} MHz` : `Δ${(hz / 1e6).toFixed(2)} MHz`;
+}
+
 /** Operator-facing state names (standard tracking terms internally). */
 export const STATE_TEXT: Record<string, string> = {
   TENTATIVE: "Acquiring",

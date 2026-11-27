@@ -354,7 +354,8 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
     <div className={`globe ${className}`}>
       <div ref={host} className="globe-canvas" />
       {page === "console" && (
-        <div className="map-legend">
+        <details className="map-legend">
+          <summary>Map layers {showZones && <span className="muted">· zones illustrative</span>}</summary>
           <label>
             <input type="checkbox" checked={showBorder} onChange={(e) => setShowBorder(e.target.checked)} />
             India border <span className="muted">(Natural Earth, India point of view)</span>
@@ -374,7 +375,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
             </ul>
           )}
           {showZones && <p className="zone-note">{ZONE_NOTE}</p>}
-        </div>
+        </details>
       )}
       <div className="globe-note">
         {page === "live" && watch && (

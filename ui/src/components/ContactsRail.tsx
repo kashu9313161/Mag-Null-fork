@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bandLabel, contactColor, sortContacts, STATE_GLYPH, STATE_TEXT, type SortKey } from "../contactViews";
+import { bandLabel, bandShort, contactColor, sortContacts, STATE_GLYPH, STATE_TEXT, type SortKey } from "../contactViews";
 import type { ContactSnapshot } from "../types";
 
 const COLS: { key: SortKey; label: string }[] = [
@@ -68,8 +68,8 @@ export function ContactsRail({ contacts, nowS, tuned, selected, onSelect }: Prop
               <td title={c.state}>
                 {STATE_GLYPH[c.state]} {STATE_TEXT[c.state] ?? c.state}
               </td>
-              <td>{c.waveform_type.replace("_", " ")}</td>
-              <td>{bandLabel(c.rf.centre_hz, tuned)}</td>
+              <td className="wrap">{c.waveform_type.replace("_", " ")}</td>
+              <td className="band" title={bandLabel(c.rf.centre_hz, tuned)}>{bandShort(c.rf.centre_hz, tuned)}</td>
               <td>{Math.max(0, nowS - c.last_heard_s).toFixed(2)} s ago</td>
               <td className="num">{c.n_bursts}</td>
             </tr>

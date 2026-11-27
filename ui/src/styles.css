@@ -213,3 +213,11 @@ code { font: 11px var(--mono); }
   .layout-console { grid-template-columns: 1fr; grid-template-rows: 260px auto auto auto;
     grid-template-areas: "globe" "rail" "centre" "inspector"; }
 }
+
+/* P7 review fixes: collapsible legend, untruncated band column */
+.map-legend summary { cursor: pointer; font: 600 11px var(--mono); }
+.map-legend:not([open]) { padding: 4px 8px; }
+.map-legend[open] summary { margin-bottom: 6px; }
+.rail-table td.band { white-space: nowrap; }
+.rail-table td.wrap { white-space: normal; }
+.layout-console { grid-template-columns: 360px minmax(0, 1fr) 340px; }
