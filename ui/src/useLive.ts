@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Burst, Config, Frame, LinkStatus } from "./types";
+import type { Alert, Burst, Config, Frame, LinkStatus } from "./types";
 
 const MAX_BURSTS = 40;
+/** Rolling burst table behind every per-contact view (absolute RF, contact IDs). */
+const MAX_TABLE = 4000;
+const MAX_ALERTS = 60;
 
 /** Connects to /ws/live (via the Vite proxy), reconnecting with backoff.
  *  Fetches /config when the link comes up and again whenever a frame carries a
@@ -12,6 +15,8 @@ export function useLive() {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [fps, setFps] = useState(0);
+  const [table, setTable] = useState<Burst[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -47,13 +52,18 @@ export function useLive() {
         if (f.config_id !== configId) {
           configId = f.config_id; // fetch once, not once per frame
           setBursts([]);
+          setTable([]);
           loadConfig();
         }
         setFrame(f);
         if (f.bursts.length) {
           // Store absolute RF (offset + this frame's tuning) so a retune can't relabel history.
           const abs = f.bursts.map((b) => ({ ...b, freq_hz: b.freq_hz + f.centre_freq_hz }));
-          setBursts((prev) => [...abs.reverse(), ...prev].slice(0, MAX_BURSTS));
+          setBursts((prev) => [...abs.slice().reverse(), ...prev].slice(0, MAX_BURSTS));
+          setTable((prev) => [...prev, ...abs].slice(-MAX_TABLE));
+        }
+        if (f.alerts.length) {
+          setAlerts((prev) => [...f.alerts.slice().reverse(), ...prev].slice(0, MAX_ALERTS));
         }
       };
       ws.onclose = () => {
@@ -75,5 +85,5 @@ export function useLive() {
 
   // Frames drawn against a config from another source would be mis-scaled.
   const matched = frame && config && frame.config_id === config.config_id ? frame : null;
-  return { config, status, frame: matched, bursts, fps };
+  return { config, status, frame: matched, bursts, table, alerts, fps };
 }

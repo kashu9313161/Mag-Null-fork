@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { contactColor } from "../contactViews";
 import type { Config, Frame } from "../types";
 
 const ROWS = 240; // history kept on screen (24 s at 10 Hz)
@@ -22,8 +23,8 @@ const LUT = Array.from({ length: 256 }, (_, k) => {
 });
 
 /** Scrolling waterfall: newest row on top, coloured by power above the noise
- *  floor (-3 to +30 dB). Cyan ticks mark where a detected burst starts. */
-export function Waterfall({ config, frame }: { config: Config | null; frame: Frame | null }) {
+ *  floor (-3 to +30 dB). Burst marks are coloured per contact (selected: bright, white edges). */
+export function Waterfall({ config, frame, selected = null }: { config: Config | null; frame: Frame | null; selected?: string | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -45,13 +46,23 @@ export function Waterfall({ config, frame }: { config: Config | null; frame: Fra
     });
     ctx.putImageData(row, 0, 0);
 
-    ctx.fillStyle = "#22d3ee";
+    // Burst marks coloured per contact: the selected contact bright and taller
+    // (so it stands out without relying on colour), the others subdued.
     for (const b of frame.bursts) {
       const i0 = (b.freq_hz - b.bandwidth_hz / 2 - config.freq_start_hz) / config.freq_step_hz;
       const i1 = (b.freq_hz + b.bandwidth_hz / 2 - config.freq_start_hz) / config.freq_step_hz;
-      ctx.fillRect(Math.floor(i0), 0, Math.max(1, Math.ceil(i1 - i0)), 1);
+      const isSel = selected != null && b.contact_id === selected;
+      ctx.globalAlpha = selected == null || isSel ? 1 : 0.35;
+      ctx.fillStyle = contactColor(b.contact_id);
+      ctx.fillRect(Math.floor(i0), 0, Math.max(1, Math.ceil(i1 - i0)), isSel ? 3 : 1);
+      if (isSel) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(Math.floor(i0) - 1, 0, 1, 3);
+        ctx.fillRect(Math.ceil(i1), 0, 1, 3);
+      }
     }
-  }, [frame, config]);
+    ctx.globalAlpha = 1;
+  }, [frame, config, selected]);
 
   return <canvas ref={ref} className="plot waterfall" />;
 }

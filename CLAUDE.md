@@ -69,7 +69,7 @@ Plan from P5 onward: `docs/PLAN.md` (supersedes the old P5-P10 list).
 - [x] P5 Contacts from RF: demo scene, wideband detection fix, association + lifecycle, hop profile, alerts, eval module, contacts API — `magnull/tracking/`, `magnull/eval/`, `magnull/dsp/blocks.py`
 - [x] P5.5 Real drone RF from a public recording: Tampere Parrot Mambo control clip (CC BY 4.0) fetched + MD5-verified as SigMF, streaming int16 replay, detector widths in Hz/s, REPLAY preset with citation, results in `docs/results/p5_5_tampere_mambo.md` — `magnull/sources/recordings.py`, `scripts/fetch_recording.py`, `scripts/analyse_recording.py`
 - [x] P5.6 Spurious contacts on the recording: H1 DC artefact (supported, DC exclusion), H2 wideband fragmentation (partly, fragment merge), H3 split (not supported), H4 BLE comparison (consistent with, no claim); real-receiver detector profile; results in `docs/results/p5_5_tampere_mambo.md`
-- [ ] P6 Operator console: contacts rail, inspector, per-contact RF views, alerts strip, evaluation overlay
+- [x] P6 Operator console: contacts rail, inspector, per-contact RF views (one burst table), alerts strip, per-contact waterfall marks, evaluation overlay (simulator only), single-sensor ring for real RF — `ui/src/components/`, `ui/src/contactViews.ts`
 - [ ] P7 Workflow, history, evidence: risk score, alert rules, operator workflow, SQLite, SigMF evidence, replay
 - [ ] P8 ML classification: public datasets, baseline + CNN, ONNX, grouped evaluation, calibration, unknown/OOD
 - [ ] P9 Multi-sensor geolocation (simulated network): TDoA/AoA, EKF, uncertainty ellipses, zones

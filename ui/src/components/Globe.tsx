@@ -21,6 +21,11 @@ interface Props {
   page: "console" | "live";
   /** Centre of the 6 km watch area (browser location or sensor site). */
   watch?: WatchCentre | null;
+  /** Simulator only: draw truth tracks (evaluation overlay on). Off by default. */
+  showTruth?: boolean;
+  /** Contacts currently heard; for real / replayed RF a ring pulses at the sensor. */
+  heard?: number;
+  className?: string;
 }
 
 /** 3D globe.
@@ -30,7 +35,8 @@ interface Props {
  *  Both: sensor site and, for the simulator only, SIMULATION-TRUTH markers.
  *  No ion token -> OpenStreetMap imagery on the plain ellipsoid.
  *  Token set     -> Cesium World Terrain + OSM 3D buildings. */
-export function Globe({ config, frame, coverage = null, page, watch = null }: Props) {
+export function Globe({ config, frame, coverage = null, page, watch = null, showTruth = false,
+  heard = 0, className = "" }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const groundRef = useRef(0); // terrain height at the site (0 on the ellipsoid)
@@ -45,6 +51,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
   const [showBorder, setShowBorder] = useState(true);
   const [showZones, setShowZones] = useState(true);
   const [ready, setReady] = useState(false);
+  const pulse = useRef<Cesium.CustomDataSource | null>(null);
 
   // Create the viewer once.
   useEffect(() => {
@@ -76,6 +83,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
     viewer.scene.backgroundColor = Cesium.Color.BLACK;
     viewer.scene.globe.baseColor = Cesium.Color.BLACK;
     viewerRef.current = viewer;
+    viewer.clock.shouldAnimate = true; // drives the time-based ring pulse
     overlay.current = new Cesium.CustomDataSource("coverage");
     viewer.dataSources.add(overlay.current);
     layers.current = {
@@ -84,6 +92,8 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
       watch: new Cesium.CustomDataSource("watch-area"),
     };
     for (const ds of Object.values(layers.current)) viewer.dataSources.add(ds);
+    pulse.current = new Cesium.CustomDataSource("heard-pulse");
+    viewer.dataSources.add(pulse.current);
     loadIndiaBorder(layers.current.india).catch((e) => console.error("India border:", e));
     loadZones(layers.current.zones).catch((e) => console.error("zones:", e));
     // Start on the whole Earth; the camera effect below then flies in.
@@ -160,7 +170,8 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || !frame || !config) return;
-    const tracks = frame.sim_truth_tracks ?? [];
+    // Truth tracks only when the evaluation overlay is on (P6): never by default.
+    const tracks = showTruth ? frame.sim_truth_tracks ?? [] : [];
     const seen = new Set<string>();
     const amber = Cesium.Color.fromCssColorString("#f5a524");
     for (const t of tracks) {
@@ -174,7 +185,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
           position: new Cesium.ConstantPositionProperty(pos),
           point: { pixelSize: 10, color: amber, outlineColor: Cesium.Color.BLACK, outlineWidth: 2 },
           label: {
-            text: `SIM TRUTH · ${t.emitter_id}\nnot an RF estimate`,
+            text: `SIMULATION TRUTH · ${t.emitter_id}\nNOT RF GEOLOCATION`,
             font: "600 11px 'IBM Plex Mono', ui-monospace, monospace",
             fillColor: amber,
             showBackground: true,
@@ -200,7 +211,42 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
         m.trail = [];
       }
     }
-  }, [frame, config]);
+  }, [frame, config, showTruth]);
+
+  // Real / replayed RF: one receiver cannot locate anything, so heard contacts are
+  // shown only as a ring pulsing at the sensor, labelled "position unknown".
+  const realSource = !!config && config.source !== "simulator";
+  useEffect(() => {
+    const ds = pulse.current;
+    if (!ds) return;
+    ds.entities.removeAll();
+    if (!config || !realSource || heard === 0) return;
+    const { lat, lon } = config.site;
+    const centre = Cesium.Cartesian3.fromDegrees(lon, lat);
+    // Both radii must be equal: derive them from the frame time Cesium passes to
+    // every callback in the same frame (a wall clock read twice could differ).
+    const phase = (t?: Cesium.JulianDate) => ((t ? t.secondsOfDay : 0) % 2) / 2;
+    const cyan = Cesium.Color.fromCssColorString("#22d3ee");
+    ds.entities.add({
+      position: centre,
+      ellipse: {
+        semiMajorAxis: new Cesium.CallbackProperty((t) => 400 + 2600 * phase(t), false),
+        semiMinorAxis: new Cesium.CallbackProperty((t) => 400 + 2600 * phase(t), false),
+        material: new Cesium.ColorMaterialProperty(
+          new Cesium.CallbackProperty((t) => cyan.withAlpha(0.35 * (1 - phase(t))), false)),
+      },
+      label: {
+        text: `${heard} contact${heard === 1 ? "" : "s"} heard\nposition unknown — single sensor`,
+        font: "600 12px 'IBM Plex Mono', ui-monospace, monospace",
+        fillColor: cyan,
+        showBackground: true,
+        backgroundColor: Cesium.Color.BLACK.withAlpha(0.75),
+        pixelOffset: new Cesium.Cartesian2(0, 30),
+        verticalOrigin: Cesium.VerticalOrigin.TOP,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    });
+  }, [config, realSource, heard, ready]);
 
   // Coverage ESTIMATE: soft filled area out to the computed range. Drawn around the
   // watch centre; the range comes from the backend link budget. Separate from the
@@ -305,7 +351,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
 
   const simulated = (frame?.sim_truth_tracks?.length ?? 0) > 0;
   return (
-    <div className="globe">
+    <div className={`globe ${className}`}>
       <div ref={host} className="globe-canvas" />
       {page === "console" && (
         <div className="map-legend">
@@ -348,12 +394,18 @@ export function Globe({ config, frame, coverage = null, page, watch = null }: Pr
             all illustrative). No terrain, buildings or foliage. Not a map of transmitters:
             one receiver cannot locate emitters (multi-sensor geolocation is a later phase).
           </>
+        ) : simulated && showTruth ? (
+          <>
+            <span className="tag tag-amber">SIMULATION TRUTH — NOT RF GEOLOCATION</span>
+            Amber markers are where the simulator placed each emitter (evaluation overlay).
+            The RF pipeline did not compute them: one receiver cannot locate emitters
+            (multi-sensor geolocation is P9).
+          </>
         ) : simulated ? (
           <>
-            <span className="tag tag-amber">SIMULATED</span>
-            Amber markers are simulation truth (where the simulator placed each emitter),
-            shown for orientation. They are not RF geolocation: one receiver cannot locate
-            emitters (multi-sensor geolocation is a later phase).
+            <span className="tag tag-amber">SIMULATOR</span>
+            Truth tracks are hidden. Turn on the evaluation overlay in the inspector to
+            compare measurements with simulation truth.
           </>
         ) : (
           <>

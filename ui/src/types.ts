@@ -29,6 +29,8 @@ export interface Burst {
   bandwidth_hz: number;
   snr_db: number;
   peak_power_db: number;
+  /** Contact the tracker assigned this burst to (computed, merges resolved). */
+  contact_id?: string | null;
 }
 
 export interface Frame {
