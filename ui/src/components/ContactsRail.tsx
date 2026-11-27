@@ -9,6 +9,7 @@ const COLS: { key: SortKey; label: string }[] = [
   { key: "band", label: "Band" },
   { key: "last", label: "Last heard" },
   { key: "bursts", label: "Bursts" },
+  { key: "risk", label: "Risk" },
 ];
 
 interface Props {
@@ -72,6 +73,10 @@ export function ContactsRail({ contacts, nowS, tuned, selected, onSelect }: Prop
               <td className="band" title={bandLabel(c.rf.centre_hz, tuned)}>{bandShort(c.rf.centre_hz, tuned)}</td>
               <td>{Math.max(0, nowS - c.last_heard_s).toFixed(2)} s ago</td>
               <td className="num">{c.n_bursts}</td>
+              <td className="num" title={c.operator ? `workflow: ${c.operator.state}` : ""}>
+                {c.operator?.allowlisted ? "allow" : c.risk ? c.risk.score.toFixed(0) : "—"}
+                {c.operator && c.operator.state !== "NEW" ? ` · ${c.operator.state.slice(0, 3)}` : ""}
+              </td>
             </tr>
           ))}
         </tbody>

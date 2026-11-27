@@ -10,6 +10,7 @@ import { CoveragePanel, SourcePanel } from "./components/LiveRfPanel";
 import { Spectrum } from "./components/Spectrum";
 import { Waterfall } from "./components/Waterfall";
 import type { ContactSnapshot } from "./types";
+import { useHistory } from "./useHistory";
 import { useLive } from "./useLive";
 import { useWatchCentre } from "./useWatchCentre";
 import { BACKEND_HINT, DEFAULT_COVERAGE_INPUTS, useCoverage, useSource } from "./useSource";
@@ -31,7 +32,18 @@ export function App() {
   const [showEval, setShowEval] = useState(false);
   const [mapOpen, setMapOpen] = useState(true);
   const lastSnap = useRef(new Map<string, ContactSnapshot>());
-  const contacts = frame?.contacts ?? [];
+  // History mode (P7): the same console, fed from SQLite at the slider's stream time.
+  const [histMode, setHistMode] = useState(false);
+  const [histT, setHistT] = useState<number | null>(null);
+  const hist = useHistory(histMode && page === "console", histT);
+  useEffect(() => {
+    if (histMode && histT == null && hist.range?.t1_s != null) setHistT(hist.range.t1_s);
+    if (!histMode) setHistT(null);
+  }, [histMode, histT, hist.range]);
+  const inHistory = histMode && page === "console";
+  const contacts = inHistory ? hist.at?.contacts ?? [] : frame?.contacts ?? [];
+  const viewTable = inHistory ? hist.at?.bursts ?? [] : table;
+  const viewAlerts = inHistory ? hist.at?.alerts ?? [] : alerts;
   for (const c of contacts) lastSnap.current.set(c.id, c);
   const activeSel = contacts.find((c) => c.id === selected) ?? null;
   const shownSel = activeSel ?? (selected ? lastSnap.current.get(selected) ?? null : null);
@@ -108,7 +120,35 @@ export function App() {
       </header>
 
       {status === "reconnecting" && <p className="warn banner">{BACKEND_HINT}</p>}
-      {page === "console" && <AlertsStrip alerts={alerts} onSelect={setSelected} />}
+      {page === "console" && (
+        <div className="history-bar">
+          <button onClick={() => setHistMode(!histMode)} aria-pressed={histMode}>
+            {histMode ? "● Back to live" : "⟲ History"}
+          </button>
+          {histMode && hist.range?.t0_s != null && hist.range.t1_s != null ? (
+            <>
+              <input type="range" min={hist.range.t0_s} max={hist.range.t1_s} step={0.05}
+                value={histT ?? hist.range.t1_s} onChange={(e) => setHistT(Number(e.target.value))}
+                aria-label="Stream time" />
+              <span className="muted">
+                stream t = {(histT ?? hist.range.t1_s).toFixed(2)} s of {hist.range.t0_s.toFixed(1)}–
+                {hist.range.t1_s.toFixed(1)} s (session {hist.range.session}, SQLite). Spectrum and
+                waterfall stay live: IQ is not stored, only evidence clips.
+              </span>
+            </>
+          ) : histMode ? <span className="muted">No stored history yet.</span> : null}
+          <span className="exports">
+            Export:{" "}
+            {["contacts", "bursts", "alerts", "actions", "evidence"].map((t) => (
+              <span key={t}>
+                {t} <a href={`/export/${t}.csv${hist.range ? `?session=${hist.range.session}` : ""}`}>csv</a>/
+                <a href={`/export/${t}.json${hist.range ? `?session=${hist.range.session}` : ""}`}>json</a>{" "}
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
+      {page === "console" && <AlertsStrip alerts={viewAlerts} onSelect={setSelected} />}
 
       <main className={`layout layout-${page}${page === "console" && !mapOpen ? " map-closed" : ""}`}>
         {/* Always the first child, so the one Cesium viewer survives tab switches. */}
@@ -126,7 +166,7 @@ export function App() {
         {page === "console" ? (
           <>
             <aside className="area-rail">
-              <ContactsRail contacts={contacts} nowS={frame?.t_s ?? 0} tuned={tuned}
+              <ContactsRail contacts={contacts} nowS={inHistory ? histT ?? 0 : frame?.t_s ?? 0} tuned={tuned}
                 selected={selected} onSelect={setSelected} />
             </aside>
             <div className="area-centre">
@@ -137,12 +177,13 @@ export function App() {
               {waterfall}
               <section>
                 <h2>Selected contact — RF views</h2>
-                <ContactViews table={table} selected={selected} />
+                <ContactViews table={viewTable} selected={selected} />
               </section>
             </div>
             <aside className="area-inspector">
               <Inspector contact={shownSel} active={!!activeSel} tuned={tuned} evalMatch={evalMatch}
-                evalAvailable={evalAvailable} showEval={showEval} onToggleEval={setShowEval} />
+                evalAvailable={evalAvailable && !inHistory} showEval={showEval} onToggleEval={setShowEval}
+                readOnly={inHistory} />
             </aside>
           </>
         ) : (

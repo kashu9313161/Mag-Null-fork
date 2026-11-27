@@ -6,6 +6,8 @@ const TYPE_TEXT: Record<string, string> = {
   contact_quiet: "Quiet",
   contact_lost: "Lost",
   hop_profile_change: "Profile change",
+  swarm: "SWARM",
+  rf_silence_after_rise: "RF silence (heuristic)",
 };
 
 /** In-app alerts with their reasons, newest first. Click one to select its contact. */
@@ -19,7 +21,7 @@ export function AlertsStrip({ alerts, onSelect }: { alerts: Alert[]; onSelect: (
           onClick={() => onSelect(a.contact_id)} title={a.reason}>
           <span className="sev">{a.severity === "warning" ? "▲" : "●"}</span>
           <i className="chip" style={{ background: contactColor(a.contact_id) }} />
-          {a.contact_id} · {TYPE_TEXT[a.type] ?? a.type} · <span className="muted">{a.reason}</span>
+          {a.type === "swarm" && a.members ? a.members.join(", ") : a.contact_id} · {TYPE_TEXT[a.type] ?? a.type} · <span className="muted">{a.reason}</span>
           <span className="muted"> @ {a.t_s.toFixed(2)} s</span>
         </button>
       ))}

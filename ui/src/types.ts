@@ -121,8 +121,8 @@ export interface ContactSnapshot {
   hop_profile: HopProfile;
   classification: Record<string, unknown> | null;
   location: Location | null;
-  risk: Record<string, unknown> | null;
-  operator: Record<string, unknown> | null;
+  risk: Risk | null;
+  operator: OperatorState | null;
   /** Why each unavailable field is unavailable. */
   unavailable: Record<string, string>;
 }
@@ -130,9 +130,66 @@ export interface ContactSnapshot {
 export interface Alert {
   t_s: number;
   contact_id: string;
-  type: "new_confirmed" | "contact_quiet" | "contact_lost" | "hop_profile_change";
+  type: "new_confirmed" | "contact_quiet" | "contact_lost" | "hop_profile_change" | "swarm"
+    | "rf_silence_after_rise";
   severity: "info" | "warning";
   reason: string;
+  /** Swarm alert only: the contacts in the group. */
+  members?: string[] | null;
+}
+
+// ---- P7 operator layer (magnull/ops)
+
+export interface RiskTerm {
+  name: string;
+  value: number;
+  weight: number;
+  contribution: number;
+  reason: string;
+}
+
+export interface Risk {
+  score: number;
+  terms: RiskTerm[];
+  note: string;
+}
+
+export interface ActionRecord {
+  wall_time: number;
+  contact_id: string;
+  action: string;
+  from_state: string | null;
+  to_state: string | null;
+  note: string;
+  classification: string | null;
+  disposition: string | null;
+}
+
+export type WorkflowState = "NEW" | "ACKNOWLEDGED" | "CLASSIFIED" | "DISPOSITION" | "CLOSED";
+
+export interface OperatorState {
+  state: WorkflowState;
+  classification: string | null;
+  disposition: string | null;
+  next_actions: string[];
+  history: ActionRecord[];
+  allowlisted: boolean;
+  allowlist_label: string | null;
+}
+
+export interface HistoryRange {
+  session: number;
+  t0_s: number | null;
+  t1_s: number | null;
+  n_snapshots: number;
+}
+
+export interface HistoryAt {
+  session: number;
+  t_s: number;
+  contacts: ContactSnapshot[];
+  bursts: Burst[];
+  alerts: Alert[];
 }
 
 export interface EvalMatch {

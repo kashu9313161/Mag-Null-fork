@@ -88,7 +88,7 @@ export const STATE_TEXT: Record<string, string> = {
 /** Text glyph per state, so state never depends on colour alone. */
 export const STATE_GLYPH: Record<string, string> = { TENTATIVE: "◌", CONFIRMED: "●", QUIET: "◐", LOST: "○" };
 
-export type SortKey = "id" | "state" | "waveform" | "band" | "last" | "bursts";
+export type SortKey = "id" | "state" | "waveform" | "band" | "last" | "bursts" | "risk";
 
 const STATE_ORDER: Record<string, number> = { CONFIRMED: 0, QUIET: 1, TENTATIVE: 2, LOST: 3 };
 
@@ -101,6 +101,7 @@ export function sortContacts(list: ContactSnapshot[], key: SortKey, asc: boolean
       case "band": return c.rf.centre_hz;
       case "last": return c.last_heard_s;
       case "bursts": return c.n_bursts;
+      case "risk": return c.risk?.score ?? -1;
     }
   };
   const out = [...list].sort((a, b) => {

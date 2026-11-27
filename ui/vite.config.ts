@@ -30,6 +30,12 @@ export default defineConfig({
       "/coverage": `http://${API}`,
       "/contacts": `http://${API}`,
       "/alerts": `http://${API}`,
+      "/actions": `http://${API}`,
+      "/allowlist": `http://${API}`,
+      "/evidence": `http://${API}`,
+      "/history": `http://${API}`,
+      "/export": `http://${API}`,
+      "/workflow": `http://${API}`,
     },
   },
 });

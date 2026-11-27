@@ -221,3 +221,27 @@ code { font: 11px var(--mono); }
 .rail-table td.band { white-space: nowrap; }
 .rail-table td.wrap { white-space: normal; }
 .layout-console { grid-template-columns: 360px minmax(0, 1fr) 340px; }
+
+/* ---------------------------------------------------------------- P7 operator layer */
+.history-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 5px 20px;
+  border-bottom: 1px solid var(--rule); font: 11px var(--mono); }
+.history-bar button { background: none; border: 1px solid var(--rule); color: var(--ink); font: 11px var(--mono); padding: 2px 8px; cursor: pointer; }
+.history-bar input[type=range] { flex: 1; min-width: 200px; }
+.history-bar .exports { margin-left: auto; color: var(--muted); }
+.history-bar a, .history-bar .muted { color: var(--muted); }
+.history-bar a:hover { color: var(--ink); }
+.risk-score { font: 600 26px var(--serif); }
+.risk-bar { height: 6px; background: #1c1b18; margin: 4px 0 6px; }
+.risk-bar i { display: block; height: 100%; background: repeating-linear-gradient(90deg, #E69F00 0 4px, #b07a00 4px 6px); }
+.risk-table { width: 100%; border-collapse: collapse; font: 11px var(--mono); }
+.risk-table th { text-align: left; color: var(--muted); font-weight: 400; border-bottom: 1px solid var(--rule); }
+.risk-table td { padding: 3px 2px; border-bottom: 1px solid #1c1b18; vertical-align: top; }
+.risk-table td .muted { font-size: 10px; }
+.workflow .steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0 0 6px; font: 10px var(--mono); }
+.workflow .steps li { padding: 2px 5px; border: 1px solid var(--rule); color: var(--muted); }
+.workflow .steps li.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.workflow .note { width: 100%; margin: 4px 0; background: var(--bg); color: var(--ink); border: 1px solid var(--rule); font: 11px var(--mono); padding: 3px 5px; }
+.wf-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.wf-buttons button, .wf-buttons select { background: #151412; border: 1px solid var(--rule); color: var(--ink); font: 11px var(--mono); padding: 2px 6px; }
+.wf-buttons button:disabled, .wf-buttons select:disabled { opacity: 0.4; }
+.action-log { margin: 6px 0 0; padding-left: 14px; font: 10px var(--mono); }

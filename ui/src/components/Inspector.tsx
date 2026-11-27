@@ -1,5 +1,6 @@
 import { bandLabel, contactColor, STATE_GLYPH, STATE_TEXT } from "../contactViews";
 import type { ContactSnapshot, EvalMatch } from "../types";
+import { RiskPanel, WorkflowPanel } from "./OpsPanels";
 
 // Operator-facing wording for fields the pipeline cannot fill yet. The backend's
 // own reason is kept as the tooltip.
@@ -22,11 +23,13 @@ interface Props {
   evalAvailable: boolean;
   showEval: boolean;
   onToggleEval: (on: boolean) => void;
+  readOnly?: boolean;
 }
 
 /** Selected-contact inspector: state, timing, RF evidence, hop profile, every
  *  unavailable field with its reason, and (simulator only) the evaluation overlay. */
-export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable, showEval, onToggleEval }: Props) {
+export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable, showEval, onToggleEval,
+  readOnly = false }: Props) {
   if (!c) {
     return (
       <div className="inspector">
@@ -42,7 +45,7 @@ export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable,
         <i className="chip" style={{ background: contactColor(c.id) }} />
         {c.id}
       </h2>
-      {!active && <p className="warn">No longer active — last snapshot shown.</p>}
+      {!active && !readOnly && <p className="warn">No longer active — last snapshot shown.</p>}
       <dl className="kv">
         <dt>State</dt>
         <dd>{STATE_GLYPH[c.state]} {STATE_TEXT[c.state] ?? c.state} <span className="muted">({c.state})</span></dd>
@@ -92,6 +95,12 @@ export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable,
           <dd className="muted">{hp.method ?? "—"}</dd>
         </dl>
       )}
+
+      <h3>Risk <span className="muted">(transparent, illustrative weights)</span></h3>
+      <RiskPanel contact={c} />
+
+      <h3>Workflow</h3>
+      <WorkflowPanel contact={c} readOnly={readOnly} />
 
       <h3>Not available</h3>
       <ul className="unavail">
