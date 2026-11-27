@@ -23,7 +23,16 @@ Association, per group of bursts that all overlap one another in time:
      (a fast hopper can otherwise be shared between two contacts taking alternate
      hops). See `_merge_duplicates`.
 
-Frequency is deliberately NOT a gate term: a hopper changes frequency every hop.
+Frequency is not a per-hop gate term: a hopper changes frequency every hop.
+But it does stay inside its own channel BAND (P7 fix). Without any frequency
+term, a contact on +2..+10 MHz would accept a same-shaped burst at -8 MHz from
+another emitter, inflating its span (seen as C-0003 on the 5-drone demo: span
+17.5 MHz, 15 bursts more than 3 MHz outside its 10-90 % band). So once a contact
+has `band_min_bursts`, a burst outside its occupied band [p5, p95 of recent
+centres] by more than a margin (25 % of the band width, at least 1 MHz) adds
+((excess) / sigma_band_hz)^2 to d^2. New channels just beyond the band still
+join; a burst a whole band away does not. Before/after numbers:
+scripts/gate_band_check.py and tests/test_tracking.py.
 
 Lifecycle (TENTATIVE -> CONFIRMED -> QUIET -> LOST; QUIET -> CONFIRMED on new bursts):
   * Confirm with M-of-N "looks": time after the first burst is cut into looks of
@@ -90,6 +99,11 @@ class TrackerParams:
     profile_change_bandwidth: float = 0.30
     merge_window: int = 24              # recent bursts compared when merging contacts
     merge_min_stability: float = 0.8
+    band_min_bursts: int = 12           # band term only once the band is known
+    band_window: int = 60               # recent bursts that define the band
+    band_margin_frac: float = 0.25      # free margin outside the band, x band width
+    band_margin_min_hz: float = 1e6
+    sigma_band_hz: float = 1e6          # beyond the margin, 1 sigma per MHz
 
 
 @dataclass
@@ -136,6 +150,12 @@ class Contact:
                 float(np.median([b.duration_s for b in recent])),
                 float(np.median([b.snr_db for b in recent])))
 
+    def band(self, window: int) -> tuple[float, float]:
+        """Occupied band: 5th-95th percentile of recent burst centres (Hz)."""
+        f = [b.freq_hz for b in itertools.islice(reversed(self.bursts), window)]
+        lo, hi = np.percentile(f, [5, 95])
+        return float(lo), float(hi)
+
     def hop_interval(self, window: int = 30) -> float | None:
         if len(self.bursts) < 6:
             return None
@@ -166,6 +186,11 @@ class Tracker:
         d2 = ((np.log(max(b.bandwidth_hz, 1.0) / max(bw_c, 1.0)) / p.sigma_log_bw) ** 2
               + (np.log(max(b.duration_s, 1e-6) / max(dur_c, 1e-6)) / p.sigma_log_dur) ** 2
               + ((b.snr_db - snr_c) / p.sigma_snr_db) ** 2)
+        if len(c.bursts) >= p.band_min_bursts:
+            lo, hi = c.band(p.band_window)
+            margin = max(p.band_margin_min_hz, p.band_margin_frac * (hi - lo))
+            excess = max(0.0, lo - margin - b.freq_hz, b.freq_hz - hi - margin)
+            d2 += (excess / p.sigma_band_hz) ** 2
         hop = c.hop_interval()
         if hop:
             r = (b.start_s - last.start_s) / hop

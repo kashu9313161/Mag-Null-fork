@@ -243,3 +243,26 @@ def test_hop_profile_change_raises_an_alert():
     types = [a.type for a in tr.alerts]
     assert "hop_profile_change" in types
     assert len(tr.active) == 1                            # still the same contact
+
+
+def test_band_term_rejects_a_burst_a_whole_band_away():
+    """P7 fix: a contact hopping on +2..+10 MHz must not take a same-shaped burst
+    at -8 MHz (it did in P6: C-0003 on the 5-drone demo), but a new channel just
+    past its band edge still joins."""
+    tr = Tracker()
+    rng = np.random.default_rng(0)
+    for k in range(20):
+        t = k * 5e-3
+        tr.update([burst(t, f=float(rng.uniform(2e6, 10e6)))], t + 4.5e-3)
+    c = tr.active[0]
+    t = 20 * 5e-3
+    assert tr.cost(c, burst(t, f=-8e6)) >= 1e9               # 10 MHz outside the band
+    assert tr.cost(c, burst(t, f=11.0e6)) < 16               # inside the 25 % margin
+
+
+def test_band_term_waits_for_enough_bursts():
+    tr = Tracker()
+    for k in range(5):
+        t = k * 5e-3
+        tr.update([burst(t, f=5e6)], t + 4.5e-3)
+    assert tr.cost(tr.active[0], burst(0.025, f=-8e6)) < 16  # band not known yet
