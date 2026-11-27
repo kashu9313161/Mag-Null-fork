@@ -42,6 +42,7 @@ from magnull.eval.live import LiveEvaluation
 from magnull.sources.base import SignalSource, SourceError, SourceUnavailable
 from magnull.sources.demo import SCENES, demo_scene
 from magnull.sources.simulated import SimulatorSource
+from magnull.ops.service import Operations
 from magnull.tracking.contacts import IdAllocator, Tracker
 from magnull.tracking.profile import TrackedBurst, channel_centres
 
@@ -147,8 +148,9 @@ class Pipeline:
     """
 
     def __init__(self, cfg: LiveConfig, source: SignalSource, timing: Timing,
-                 ids: IdAllocator | None = None):
+                 ids: IdAllocator | None = None, ops: "Operations | None" = None):
         self.cfg = cfg
+        self.ops = ops                  # P7 operator layer (risk, rules, storage, evidence)
         self.source = source
         self.timing = timing
         self.detector = BlockDetector(source.sample_rate_hz, cfg.fft_size, cfg.pfa,
@@ -164,6 +166,8 @@ class Pipeline:
         cfg, timing = self.cfg, self.timing
         t0 = index * timing.block_s                     # block start in stream time
         block = self.detector.process(iq, t0)
+        if self.ops is not None:
+            self.ops.on_block(t0, iq)
         floor = downsample_db(10 ** (estimate_noise_floor(block.power_db) / 10),
                               cfg.display_bins)
         frames = []
@@ -189,17 +193,22 @@ class Pipeline:
                     ev = self.evaluation.matches(snaps)
                     tracks = self.evaluation.tracks(hi, cfg.site.lat, cfg.site.lon,
                                                     cfg.site.alt_m)
+                out_bursts = [BurstOut(start_s=b.start_s, end_s=b.end_s, freq_hz=b.freq_hz,
+                                       bandwidth_hz=b.bandwidth_hz, snr_db=round(b.snr_db, 1),
+                                       peak_power_db=round(b.peak_power_db, 1),
+                                       contact_id=owner.get(id(tb)))
+                              for b, tb in zip(mine, tracked)]
+                alert_dicts = [vars(a) for a in (retune_alerts + alerts)]
+                if self.ops is not None:
+                    absolute = [dict(b.model_dump(), freq_hz=b.freq_hz + centre_freq_hz)
+                                for b in out_bursts]
+                    snaps, alert_dicts = self.ops.on_frame(hi, snaps, alert_dicts, absolute)
                 spectrum = (downsample_db(block.power_lin[rows].mean(axis=0), cfg.display_bins)
                             if len(rows) else floor)
                 frames.append(dict(
                     t_s=hi, centre_freq_hz=centre_freq_hz, spectrum_db=spectrum,
                     noise_floor_db=floor,
-                    bursts=[BurstOut(start_s=b.start_s, end_s=b.end_s, freq_hz=b.freq_hz,
-                                     bandwidth_hz=b.bandwidth_hz, snr_db=round(b.snr_db, 1),
-                                     peak_power_db=round(b.peak_power_db, 1),
-                                     contact_id=owner.get(id(tb)))
-                            for b, tb in zip(mine, tracked)],
-                    contacts=snaps, alerts=[vars(a) for a in (retune_alerts + alerts)],
+                    bursts=out_bursts, contacts=snaps, alerts=alert_dicts,
                     eval=ev, sim_truth_tracks=tracks))
                 retune_alerts = []
         return frames
@@ -249,12 +258,15 @@ class LiveSession:
     """Hands out frames one at a time, computing the next block in the background."""
 
     def __init__(self, cfg: LiveConfig, source: SignalSource, config_id: int = 0,
-                 ids: IdAllocator | None = None):
+                 ids: IdAllocator | None = None, ops: "Operations | None" = None):
         self.cfg = cfg
         self.source = source
         self.timing = timing_for(source)
         self.config_id = config_id
-        self.pipeline = Pipeline(cfg, source, self.timing, ids)
+        self.pipeline = Pipeline(cfg, source, self.timing, ids, ops)
+        if ops is not None:
+            ops.start_session(source.kind, source.describe(), source.sample_rate_hz,
+                              source.centre_freq_hz)
         self.dropped_blocks = 0
         self._n = int(round(self.timing.block_s * source.sample_rate_hz))
         self._stop = threading.Event()

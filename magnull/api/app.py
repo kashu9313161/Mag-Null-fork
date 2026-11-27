@@ -18,10 +18,14 @@ from collections import deque
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
+from pydantic import BaseModel
 
 from magnull.api.live import LiveConfig, LiveSession, open_source
 from magnull.api.schemas import (Alert, Config, ContactDetail, ContactSnapshot, Frame,
                                  SourceSpec, SourceStatus, TuneRequest)
+from magnull.ops.service import Operations
+from magnull.ops.workflow import CLASSIFICATIONS, DISPOSITIONS, WorkflowError
 from magnull.tracking.contacts import IdAllocator
 from magnull.geo.propagation import LinkBudget, coverage_estimate
 from magnull.sources.base import SourceError, SourceUnavailable
@@ -76,6 +80,7 @@ class Broadcaster:
         self.last_error = f"{type(error).__name__}: {error} -- fell back to the simulator"
         sim = await asyncio.to_thread(
             lambda: LiveSession(self.cfg, open_source(SourceSpec(kind="simulator"), self.cfg),
+                                ops=self.session.pipeline.ops,
                                 config_id=self.session.config_id + 1,
                                 ids=self.session.pipeline.tracker.ids))
         await self.replace(sim)
@@ -135,8 +140,20 @@ def recording_info(rec: Recording | None, data_dir) -> dict | None:
 
 
 def start_session(cfg: LiveConfig, spec: SourceSpec, config_id: int,
-                  ids: IdAllocator | None = None) -> LiveSession:
-    return LiveSession(cfg, open_source(spec, cfg), config_id=config_id, ids=ids)
+                  ids: IdAllocator | None = None, ops: Operations | None = None) -> LiveSession:
+    return LiveSession(cfg, open_source(spec, cfg), config_id=config_id, ids=ids, ops=ops)
+
+
+class ActionRequest(BaseModel):
+    """One operator workflow action (see magnull/ops/workflow.py)."""
+    action: str
+    note: str = ""
+    classification: str | None = None
+    disposition: str | None = None
+
+
+class AllowlistRequest(BaseModel):
+    label: str = ""
 
 
 def create_app(cfg: LiveConfig | None = None) -> FastAPI:
@@ -146,11 +163,12 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         error = None
+        ops = app.state.ops = Operations(cfg.data_dir)
         try:
-            session = start_session(cfg, cfg.startup, 0, ids)
+            session = start_session(cfg, cfg.startup, 0, ids, ops)
         except SourceError as e:              # e.g. MAGNULL_SOURCE=rtlsdr, no dongle
             error = f"{e} -- started with the simulator instead"
-            session = start_session(cfg, SourceSpec(kind="simulator"), 0, ids)
+            session = start_session(cfg, SourceSpec(kind="simulator"), 0, ids, ops)
         app.state.broadcaster = Broadcaster(cfg, session)
         app.state.broadcaster.last_error = error
         task = asyncio.create_task(app.state.broadcaster.run())
@@ -159,6 +177,7 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
         finally:
             task.cancel()
             app.state.broadcaster.session.close()
+            ops.close()
 
     app = FastAPI(title="MAG_NULL", lifespan=lifespan)
 
@@ -192,9 +211,10 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
         if b.session.source.kind == "rtlsdr" and spec.kind == "rtlsdr":
             # The dongle is single-user: release it before reopening with new settings.
             await b.replace(start_session(cfg, SourceSpec(kind="simulator"),
-                                          b.session.config_id + 1, ids))
+                                          b.session.config_id + 1, ids, app.state.ops))
         try:
-            session = await asyncio.to_thread(start_session, cfg, spec, b.session.config_id + 1, ids)
+            session = await asyncio.to_thread(start_session, cfg, spec, b.session.config_id + 1,
+                                              ids, app.state.ops)
         except SourceUnavailable as e:
             b.last_error = str(e)
             raise HTTPException(503, detail=str(e)) from e
@@ -275,6 +295,69 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
         """Most recent alerts first."""
         recent = list(broadcaster().session.pipeline.tracker.alerts)[-limit:]
         return [vars(a) for a in reversed(recent)]
+
+    # ---------------------------------------------------------------- P7 operator layer
+    @app.post("/contacts/{contact_id}/action")
+    def contact_action(contact_id: str, req: ActionRequest) -> dict:
+        """Apply a workflow action (acknowledge, classify, dispose, close, reopen, note).
+        Every action is logged with a timestamp. 409 if not allowed in the current state."""
+        try:
+            return app.state.ops.act(contact_id, req.action, req.note, req.classification,
+                                     req.disposition)
+        except WorkflowError as e:
+            raise HTTPException(409, detail=str(e)) from e
+
+    @app.get("/workflow/options")
+    def workflow_options() -> dict:
+        return dict(classifications=CLASSIFICATIONS, dispositions=DISPOSITIONS)
+
+    @app.get("/actions")
+    def actions(contact_id: str | None = None) -> list[dict]:
+        return app.state.ops.store.actions(contact_id)
+
+    @app.get("/allowlist")
+    def allowlist() -> list[dict]:
+        return app.state.ops.store.allowlist()
+
+    @app.post("/contacts/{contact_id}/allowlist")
+    def allowlist_contact(contact_id: str, req: AllowlistRequest) -> dict:
+        """Allowlist a contact by its current RF fingerprint (band, hop interval, bandwidth)."""
+        try:
+            return app.state.ops.allowlist_contact(contact_id, req.label)
+        except KeyError as e:
+            raise HTTPException(404, detail=f"no snapshot for {contact_id} yet") from e
+
+    @app.delete("/allowlist/{entry_id}")
+    def remove_allowlist(entry_id: int) -> dict:
+        app.state.ops.remove_allowlist(entry_id)
+        return {"removed": entry_id}
+
+    @app.get("/evidence")
+    def evidence(session: int | None = None) -> list[dict]:
+        """Saved SigMF evidence files with their SHA-256 hashes."""
+        return app.state.ops.store.evidence(session)
+
+    @app.get("/history/sessions")
+    def history_sessions() -> list[dict]:
+        return app.state.ops.store.sessions()
+
+    @app.get("/history/range")
+    def history_range(session: int | None = None) -> dict:
+        return app.state.ops.store.history_range(session or app.state.ops.session)
+
+    @app.get("/history/at")
+    def history_at(t_s: float, session: int | None = None) -> dict:
+        """The stored picture at stream time t: contacts, recent bursts, alerts."""
+        return app.state.ops.store.history_at(session or app.state.ops.session, t_s)
+
+    @app.get("/export/{table}.{fmt}")
+    def export(table: str, fmt: str, session: int | None = None) -> Response:
+        try:
+            text, media = app.state.ops.store.export(table, fmt, session)
+        except ValueError as e:
+            raise HTTPException(400, detail=str(e)) from e
+        return Response(text, media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="magnull_{table}.{fmt}"'})
 
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:

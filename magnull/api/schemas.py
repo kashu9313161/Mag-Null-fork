@@ -125,17 +125,20 @@ class ContactSnapshot(BaseModel):
     hop_profile: HopProfile
     classification: dict | None = Field(None, description="null until ML (P8)")
     location: Location | None = Field(None, description="null until geolocation (P9)")
-    risk: dict | None = Field(None, description="null until P7")
-    operator: dict | None = Field(None, description="null until P7")
+    risk: dict | None = Field(None, description="P7 transparent risk score: score, terms, note")
+    operator: dict | None = Field(None, description="P7 workflow state, next actions, history, "
+                                                    "allowlist flag")
     unavailable: dict[str, str] = Field(description="Why each missing field is missing")
 
 
 class Alert(BaseModel):
     t_s: float
     contact_id: str
-    type: Literal["new_confirmed", "contact_quiet", "contact_lost", "hop_profile_change"]
+    type: Literal["new_confirmed", "contact_quiet", "contact_lost", "hop_profile_change",
+                  "swarm", "rf_silence_after_rise"]
     severity: Literal["info", "warning"]
     reason: str
+    members: list[str] | None = Field(None, description="Swarm alert: the contacts in the group")
 
 
 class EvalMatch(BaseModel):
