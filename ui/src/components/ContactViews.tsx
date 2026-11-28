@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import {
   burstsOf,
   channelOccupancy,
@@ -15,7 +15,7 @@ const mhz = (hz: number) => (hz / 1e6).toFixed(1);
 const msFmt = (s: number) => `${(s * 1e3).toFixed(1)}ms`;
 
 /** Per-contact RF views, all computed from the one rolling burst table. */
-export function ContactViews({ table, selected }: { table: Burst[]; selected: string | null }) {
+export const ContactViews = memo(function ContactViews({ table, selected }: { table: Burst[]; selected: string | null }) {
   const mine = useMemo(() => burstsOf(table, selected), [table, selected]);
   const color = contactColor(selected);
   const hop = useMemo(() => hopPattern(mine).map(([x, y]) => ({ x, y, color, selected: true })), [mine, color]);
@@ -58,4 +58,4 @@ export function ContactViews({ table, selected }: { table: Burst[]; selected: st
       </figure>
     </div>
   );
-}
+});

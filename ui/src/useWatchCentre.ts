@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Site } from "./types";
 
 /** Where the Live RF "6 km watch area" is centred, and why. */
@@ -32,7 +32,11 @@ export function useWatchCentre(active: boolean, site: Site | null): WatchCentre 
     );
   }, [active, geo]);
 
-  if (geo) return { ...geo, source: "browser", reason: null };
-  if (!site) return null;
-  return { lat: site.lat, lon: site.lon, source: "site", accuracy_m: null, reason: reason ?? "waiting for location permission" };
+  // Memoised so the same centre is the same object (the globe is memoised on it).
+  return useMemo<WatchCentre | null>(() => {
+    if (geo) return { ...geo, source: "browser", reason: null };
+    if (!site) return null;
+    return { lat: site.lat, lon: site.lon, source: "site", accuracy_m: null,
+      reason: reason ?? "waiting for location permission" };
+  }, [geo, site?.lat, site?.lon, reason]);
 }

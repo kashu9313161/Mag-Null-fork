@@ -52,7 +52,8 @@ export function RiskPanel({ contact }: { contact: ContactSnapshot }) {
 }
 
 /** Operator workflow: NEW -> ACKNOWLEDGED -> CLASSIFIED -> DISPOSITION -> CLOSED. */
-export function WorkflowPanel({ contact, readOnly }: { contact: ContactSnapshot; readOnly: boolean }) {
+export function WorkflowPanel({ contact, readOnly, onActed }: { contact: ContactSnapshot; readOnly: boolean;
+  onActed?: () => void }) {
   const op = contact.operator;
   const [note, setNote] = useState("");
   const [cls, setCls] = useState<string>("unknown");
@@ -67,11 +68,13 @@ export function WorkflowPanel({ contact, readOnly }: { contact: ContactSnapshot;
     setErr(await post(`/contacts/${contact.id}/action`, { action, note, ...extra }));
     setNote("");
     setBusy(false);
+    onActed?.();
   };
   const allow = async () => {
     setBusy(true);
     setErr(await post(`/contacts/${contact.id}/allowlist`, { label }));
     setBusy(false);
+    onActed?.();
   };
   const can = (a: string) => !readOnly && !busy && op.next_actions.includes(a);
 

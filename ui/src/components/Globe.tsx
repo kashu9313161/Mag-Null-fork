@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import * as Cesium from "cesium";
 import "cesium/Build/Cesium/Widgets/widgets.css";
-import type { Config, Coverage, Frame } from "../types";
+import type { Config, Coverage, TruthTrack } from "../types";
 import type { WatchCentre } from "../useWatchCentre";
 import { circlePoints } from "./geo";
 import { loadIndiaBorder, loadZones, ZONE_NOTE, ZONE_STYLE, type ZoneType } from "./mapLayers";
@@ -14,7 +14,10 @@ const INDIA_VIEW = Cesium.Rectangle.fromDegrees(67.5, 5.5, 98.0, 37.5);
 
 interface Props {
   config: Config | null;
-  frame: Frame | null;
+  /** Simulator truth tracks (only passed while the evaluation overlay is on), else null. */
+  truthTracks: TruthTrack[] | null;
+  /** The current source is the simulator. */
+  simulated: boolean;
   /** Free-space coverage ESTIMATE to draw (Live RF page), or null. */
   coverage?: Coverage | null;
   /** Which tab is showing: the Console frames India, Live RF frames the watch area. */
@@ -35,7 +38,9 @@ interface Props {
  *  Both: sensor site and, for the simulator only, SIMULATION-TRUTH markers.
  *  No ion token -> OpenStreetMap imagery on the plain ellipsoid.
  *  Token set     -> Cesium World Terrain + OSM 3D buildings. */
-export function Globe({ config, frame, coverage = null, page, watch = null, showTruth = false,
+// Memoised: a new WebSocket frame no longer re-renders the globe; it re-renders
+// only when one of its own props changes.
+export const Globe = memo(function Globe({ config, truthTracks, simulated, coverage = null, page, watch = null, showTruth = false,
   heard = 0, className = "" }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
@@ -79,6 +84,10 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
       fullscreenButton: false,
       infoBox: false,
       selectionIndicator: false,
+      // Draw only when something changed (camera move, entity update, tile load)
+      // instead of every display refresh. This was the largest steady CPU/GPU cost.
+      requestRenderMode: true,
+      maximumRenderTimeChange: Infinity,
     });
     viewer.scene.backgroundColor = Cesium.Color.BLACK;
     viewer.scene.globe.baseColor = Cesium.Color.BLACK;
@@ -94,8 +103,9 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
     for (const ds of Object.values(layers.current)) viewer.dataSources.add(ds);
     pulse.current = new Cesium.CustomDataSource("heard-pulse");
     viewer.dataSources.add(pulse.current);
-    loadIndiaBorder(layers.current.india).catch((e) => console.error("India border:", e));
-    loadZones(layers.current.zones).catch((e) => console.error("zones:", e));
+    const redraw = () => !viewer.isDestroyed() && viewer.scene.requestRender();
+    loadIndiaBorder(layers.current.india).then(redraw).catch((e) => console.error("India border:", e));
+    loadZones(layers.current.zones).then(redraw).catch((e) => console.error("zones:", e));
     // Start on the whole Earth; the camera effect below then flies in.
     viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(80, 20, 22_000_000) });
     setReady(true);
@@ -169,9 +179,9 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
   // These are SIMULATION TRUTH from magnull.eval, never an RF position estimate.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || !frame || !config) return;
+    if (!viewer || !config) return;
     // Truth tracks only when the evaluation overlay is on (P6): never by default.
-    const tracks = showTruth ? frame.sim_truth_tracks ?? [] : [];
+    const tracks = showTruth ? truthTracks ?? [] : [];
     const seen = new Set<string>();
     const amber = Cesium.Color.fromCssColorString("#f5a524");
     for (const t of tracks) {
@@ -211,7 +221,7 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
         m.trail = [];
       }
     }
-  }, [frame, config, showTruth]);
+  }, [truthTracks, config, showTruth]);
 
   // Real / replayed RF: one receiver cannot locate anything, so heard contacts are
   // shown only as a ring pulsing at the sensor, labelled "position unknown".
@@ -246,6 +256,11 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
+    // The pulse is animated, so it needs redraws while it is shown (15 per second,
+    // not one per display refresh).
+    const viewer = viewerRef.current;
+    const timer = window.setInterval(() => viewer && !viewer.isDestroyed() && viewer.scene.requestRender(), 66);
+    return () => window.clearInterval(timer);
   }, [config, realSource, heard, ready]);
 
   // Coverage ESTIMATE: soft filled area out to the computed range. Drawn around the
@@ -349,7 +364,12 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
     }
   }, [page, watch?.lat, watch?.lon, ready]);
 
-  const simulated = (frame?.sim_truth_tracks?.length ?? 0) > 0;
+  // After any prop-driven change above, ask Cesium for one redraw (render-on-demand).
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (v && !v.isDestroyed()) v.scene.requestRender();
+  });
+
   return (
     <div className={`globe ${className}`}>
       <div ref={host} className="globe-canvas" />
@@ -419,4 +439,4 @@ export function Globe({ config, frame, coverage = null, page, watch = null, show
       <div className="globe-mode">{ION_TOKEN ? "World terrain · OSM buildings" : "OSM imagery · ellipsoid"}</div>
     </div>
   );
-}
+});

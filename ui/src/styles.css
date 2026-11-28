@@ -209,10 +209,7 @@ code { font: 11px var(--mono); }
 .alerts .alert-warning { border-color: #5a4510; }
 .alerts .sev { margin-right: 4px; }
 
-@media (max-width: 1100px) {
-  .layout-console { grid-template-columns: 1fr; grid-template-rows: 260px auto auto auto;
-    grid-template-areas: "globe" "rail" "centre" "inspector"; }
-}
+/* (narrow-screen console stacking removed: the console grid is now set inline by useConsoleLayout) */
 
 /* P7 review fixes: collapsible legend, untruncated band column */
 .map-legend summary { cursor: pointer; font: 600 11px var(--mono); }
@@ -245,3 +242,24 @@ code { font: 11px var(--mono); }
 .wf-buttons button, .wf-buttons select { background: #151412; border: 1px solid var(--rule); color: var(--ink); font: 11px var(--mono); padding: 2px 6px; }
 .wf-buttons button:disabled, .wf-buttons select:disabled { opacity: 0.4; }
 .action-log { margin: 6px 0 0; padding-left: 14px; font: 10px var(--mono); }
+
+/* ---------------------------------------------------------------- UI: map-first console */
+.layout-console { grid-template-areas: "rail globe inspector" "rail split inspector" "rail centre inspector"; }
+.layout-console .area-globe { border-bottom: none; }
+.layout-console.map-focus .area-centre { display: none; }
+.area-split { grid-area: split; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  background: #151412; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  cursor: row-resize; user-select: none; touch-action: none; font: 11px var(--mono); }
+.layout-console.map-focus .area-split { cursor: default; }
+.area-split .grip { color: var(--muted); letter-spacing: 2px; }
+.area-split button { margin-left: auto; cursor: pointer; background: none; border: 1px solid var(--rule);
+  color: var(--ink); font: 11px var(--mono); padding: 1px 8px; }
+.area-rail, .area-inspector { position: relative; }
+.side-toggle { position: absolute; top: 8px; right: 6px; z-index: 2; background: none; border: 1px solid var(--rule);
+  color: var(--muted); font: 11px var(--mono); padding: 0 5px; cursor: pointer; }
+.side-toggle.right { right: auto; left: 6px; }
+.area-inspector .inspector { padding-left: 30px; }
+.area-rail.collapsed, .area-inspector.collapsed { overflow: hidden; }
+.side-strip { writing-mode: vertical-rl; width: 100%; height: 100%; background: var(--panel); border: none;
+  color: var(--ink); font: 11px var(--mono); cursor: pointer; padding: 10px 0; text-align: start; }
+.side-strip:hover { background: #1a1916; }

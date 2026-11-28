@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertsStrip } from "./components/AlertsStrip";
 import { BurstList } from "./components/BurstList";
 import { ContactsRail } from "./components/ContactsRail";
@@ -10,7 +10,10 @@ import { CoveragePanel, SourcePanel } from "./components/LiveRfPanel";
 import { Spectrum } from "./components/Spectrum";
 import { Waterfall } from "./components/Waterfall";
 import type { ContactSnapshot } from "./types";
+import { Prof } from "./perf";
 import { useHistory } from "./useHistory";
+import { useConsoleLayout } from "./useConsoleLayout";
+import { useContactDetail } from "./useContactDetail";
 import { useLive } from "./useLive";
 import { useWatchCentre } from "./useWatchCentre";
 import { BACKEND_HINT, DEFAULT_COVERAGE_INPUTS, useCoverage, useSource } from "./useSource";
@@ -30,7 +33,8 @@ export function App() {
   // Console state: the selected contact drives every panel.
   const [selected, setSelected] = useState<string | null>(null);
   const [showEval, setShowEval] = useState(false);
-  const [mapOpen, setMapOpen] = useState(true);
+  const mainRef = useRef<HTMLElement>(null);
+  const layout = useConsoleLayout(mainRef);
   const lastSnap = useRef(new Map<string, ContactSnapshot>());
   // History mode (P7): the same console, fed from SQLite at the slider's stream time.
   const [histMode, setHistMode] = useState(false);
@@ -46,7 +50,21 @@ export function App() {
   const viewAlerts = inHistory ? hist.at?.alerts ?? [] : alerts;
   for (const c of contacts) lastSnap.current.set(c.id, c);
   const activeSel = contacts.find((c) => c.id === selected) ?? null;
-  const shownSel = activeSel ?? (selected ? lastSnap.current.get(selected) ?? null : null);
+  const summarySel = activeSel ?? (selected ? lastSnap.current.get(selected) ?? null : null);
+  // Frames carry summaries; the selected contact's full detail (risk terms,
+  // workflow history) comes from REST about once a second and is merged in.
+  const { detail, refresh: refreshDetail } = useContactDetail(selected, page === "console" && !histMode);
+  const shownSel = useMemo<ContactSnapshot | null>(() => {
+    if (!summarySel) return null;
+    const full = detail?.contact;
+    if (!full || histMode) return summarySel;
+    return {
+      ...summarySel,
+      risk: summarySel.risk && full.risk ? { ...summarySel.risk, terms: full.risk.terms } : summarySel.risk,
+      operator: summarySel.operator && full.operator
+        ? { ...summarySel.operator, history: full.operator.history } : summarySel.operator,
+    };
+  }, [summarySel, detail, histMode]);
 
   // Pick the busiest confirmed contact once, so the console never opens empty.
   useEffect(() => {
@@ -148,42 +166,68 @@ export function App() {
           </span>
         </div>
       )}
-      {page === "console" && <AlertsStrip alerts={viewAlerts} onSelect={setSelected} />}
+      {page === "console" && <Prof id="Alerts"><AlertsStrip alerts={viewAlerts} onSelect={setSelected} /></Prof>}
 
-      <main className={`layout layout-${page}${page === "console" && !mapOpen ? " map-closed" : ""}`}>
+      <main ref={mainRef} className={`layout layout-${page}${layout.mapFocus ? " map-focus" : ""}`}
+        style={page === "console" ? layout.style : undefined}>
         {/* Always the first child, so the one Cesium viewer survives tab switches. */}
-        <Globe
+        <Prof id="Globe"><Globe
           className="area-globe"
           config={config}
-          frame={frame}
+          truthTracks={page === "console" && showEval ? frame?.sim_truth_tracks ?? null : null}
+          simulated={config?.source === "simulator"}
           coverage={page === "live" ? coverage : null}
           page={page}
           watch={page === "live" ? watch : null}
           showTruth={page === "console" && showEval}
           heard={heard}
-        />
+        /></Prof>
 
         {page === "console" ? (
           <>
-            <aside className="area-rail">
-              <ContactsRail contacts={contacts} nowS={inHistory ? histT ?? 0 : frame?.t_s ?? 0} tuned={tuned}
-                selected={selected} onSelect={setSelected} />
+            <aside className={`area-rail${layout.rail ? "" : " collapsed"}`}>
+              {layout.rail ? (
+                <>
+                  <button className="side-toggle" onClick={() => layout.update({ rail: false })}
+                    title="Collapse the contacts rail">◂</button>
+                  <Prof id="Rail"><ContactsRail contacts={contacts} nowS={inHistory ? histT ?? 0 : frame?.t_s ?? 0}
+                    tuned={tuned} selected={selected} onSelect={setSelected} /></Prof>
+                </>
+              ) : (
+                <button className="side-strip" onClick={() => layout.update({ rail: true })} title="Show the contacts rail">
+                  ▸ Contacts ({contacts.length})
+                </button>
+              )}
             </aside>
-            <div className="area-centre">
-              <button className="map-toggle" onClick={() => setMapOpen(!mapOpen)} aria-expanded={mapOpen}>
-                {mapOpen ? "▾ Hide map" : "▸ Show map"} <span className="muted">(context)</span>
+            <div className="area-split" role="separator" aria-orientation="horizontal"
+              aria-valuenow={layout.split} onPointerDown={layout.mapFocus ? undefined : layout.startDrag}>
+              {!layout.mapFocus && <span className="grip" title="Drag to resize map / RF panels">⋯ drag ⋯</span>}
+              <span className="muted">{layout.mapFocus ? "Map focus" : `map ${layout.split}%`}</span>
+              <button onPointerDown={(e) => e.stopPropagation()} onClick={() => layout.setMapFocus(!layout.mapFocus)}
+                aria-pressed={layout.mapFocus}>
+                {layout.mapFocus ? "⤡ Restore panels" : "⤢ Map focus"}
               </button>
-              {spectrum}
-              {waterfall}
+            </div>
+            <div className="area-centre">
+              <Prof id="Spectrum">{spectrum}</Prof>
+              <Prof id="Waterfall">{waterfall}</Prof>
               <section>
                 <h2>Selected contact — RF views</h2>
-                <ContactViews table={viewTable} selected={selected} />
+                <Prof id="ContactViews"><ContactViews table={viewTable} selected={selected} /></Prof>
               </section>
             </div>
-            <aside className="area-inspector">
-              <Inspector contact={shownSel} active={!!activeSel} tuned={tuned} evalMatch={evalMatch}
+            <aside className={`area-inspector${layout.inspector ? "" : " collapsed"}`}>
+              {layout.inspector ? (<>
+              <button className="side-toggle right" onClick={() => layout.update({ inspector: false })}
+                title="Collapse the inspector">▸</button>
+              <Prof id="Inspector"><Inspector contact={shownSel} active={!!activeSel} tuned={tuned} evalMatch={evalMatch}
                 evalAvailable={evalAvailable && !inHistory} showEval={showEval} onToggleEval={setShowEval}
-                readOnly={inHistory} />
+                readOnly={inHistory} onActed={refreshDetail} /></Prof>
+              </>) : (
+                <button className="side-strip" onClick={() => layout.update({ inspector: true })} title="Show the inspector">
+                  ◂ Inspector{selected ? ` · ${selected}` : ""}
+                </button>
+              )}
             </aside>
           </>
         ) : (

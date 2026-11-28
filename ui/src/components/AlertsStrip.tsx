@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { contactColor } from "../contactViews";
 import type { Alert } from "../types";
 
@@ -11,7 +12,7 @@ const TYPE_TEXT: Record<string, string> = {
 };
 
 /** In-app alerts with their reasons, newest first. Click one to select its contact. */
-export function AlertsStrip({ alerts, onSelect }: { alerts: Alert[]; onSelect: (id: string) => void }) {
+export const AlertsStrip = memo(function AlertsStrip({ alerts, onSelect }: { alerts: Alert[]; onSelect: (id: string) => void }) {
   return (
     <div className="alerts" role="log" aria-label="Alerts">
       <strong>Alerts</strong>
@@ -27,4 +28,4 @@ export function AlertsStrip({ alerts, onSelect }: { alerts: Alert[]; onSelect: (
       ))}
     </div>
   );
-}
+});

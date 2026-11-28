@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { bandLabel, bandShort, contactColor, sortContacts, STATE_GLYPH, STATE_TEXT, type SortKey } from "../contactViews";
 import type { ContactSnapshot } from "../types";
 
@@ -22,7 +22,7 @@ interface Props {
 
 /** Contacts rail: every contact the pipeline is tracking, sortable; clicking a
  *  row selects it and drives every other panel. */
-export function ContactsRail({ contacts, nowS, tuned, selected, onSelect }: Props) {
+export const ContactsRail = memo(function ContactsRail({ contacts, nowS, tuned, selected, onSelect }: Props) {
   const [key, setKey] = useState<SortKey>("state");
   const [asc, setAsc] = useState(true);
   const rows = sortContacts(contacts, key, asc);
@@ -84,4 +84,4 @@ export function ContactsRail({ contacts, nowS, tuned, selected, onSelect }: Prop
       {!contacts.length && <p className="empty">No contacts yet.</p>}
     </div>
   );
-}
+});

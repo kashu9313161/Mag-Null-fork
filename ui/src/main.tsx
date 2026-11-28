@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { Prof } from "./perf";
 import "./styles.css";
 
 // Cesium fetches its workers and assets from here at runtime (copied by vite.config.ts).
@@ -8,6 +9,8 @@ import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Prof id="App">
+      <App />
+    </Prof>
   </StrictMode>,
 );

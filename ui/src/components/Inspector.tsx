@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { bandLabel, contactColor, STATE_GLYPH, STATE_TEXT } from "../contactViews";
 import type { ContactSnapshot, EvalMatch } from "../types";
 import { RiskPanel, WorkflowPanel } from "./OpsPanels";
@@ -24,12 +25,14 @@ interface Props {
   showEval: boolean;
   onToggleEval: (on: boolean) => void;
   readOnly?: boolean;
+  /** Called after an operator action so the caller can re-fetch the detail. */
+  onActed?: () => void;
 }
 
 /** Selected-contact inspector: state, timing, RF evidence, hop profile, every
  *  unavailable field with its reason, and (simulator only) the evaluation overlay. */
-export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable, showEval, onToggleEval,
-  readOnly = false }: Props) {
+export const Inspector = memo(function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable, showEval, onToggleEval,
+  readOnly = false, onActed }: Props) {
   if (!c) {
     return (
       <div className="inspector">
@@ -100,7 +103,7 @@ export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable,
       <RiskPanel contact={c} />
 
       <h3>Workflow</h3>
-      <WorkflowPanel contact={c} readOnly={readOnly} />
+      <WorkflowPanel contact={c} readOnly={readOnly} onActed={onActed} />
 
       <h3>Not available</h3>
       <ul className="unavail">
@@ -144,4 +147,4 @@ export function Inspector({ contact: c, active, tuned, evalMatch, evalAvailable,
       )}
     </div>
   );
-}
+});
