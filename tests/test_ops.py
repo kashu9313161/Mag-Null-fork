@@ -178,8 +178,13 @@ def test_live_frames_carry_risk_and_workflow_and_persist(client):
             if f["contacts"]:
                 break
     c = f["contacts"][0]
-    assert c["risk"]["terms"] and c["operator"]["state"] == "NEW"
+    # Frames carry summaries (score, workflow state); the heavy detail is REST-only.
+    assert c["risk"]["score"] is not None and c["risk"]["terms"] == []
+    assert c["operator"]["state"] == "NEW" and c["operator"]["history"] == []
+    assert c["rf"]["power_series"] == [] and c["hop_profile"]["channel_occupancy"] is None
     assert "risk" not in c["unavailable"] and "operator" not in c["unavailable"]
+    full = wait_for(lambda: (r := client.get(f"/contacts/{c['id']}")).status_code == 200 and r.json())
+    assert full and full["contact"]["risk"]["terms"]
     assert wait_for(lambda: client.get("/history/range").json()["n_snapshots"])
     rng = client.get("/history/range").json()
     assert client.get("/history/at", params={"t_s": rng["t1_s"]}).json()["contacts"]

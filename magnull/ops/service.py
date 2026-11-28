@@ -94,6 +94,11 @@ class Operations:
         return out, visible
 
     # ---------------------------------------------------------------- API side
+    def latest(self, contact_id: str) -> dict | None:
+        """Full enriched snapshot (risk terms, workflow history) of one contact."""
+        with self.lock:
+            return self._latest.get(contact_id)
+
     def act(self, contact_id: str, action: str, note: str = "", classification: str | None = None,
             disposition: str | None = None) -> dict:
         with self.lock:

@@ -102,10 +102,13 @@ class Broadcaster:
             self._history.append((now, frame.t_s))
             while self._history and now - self._history[0][0] > RATIO_WINDOW_S:
                 self._history.popleft()
+            # Serialise ONCE per frame, off the event loop; every client gets the same
+            # text (it used to be re-serialised per client, on the loop).
+            text = await asyncio.to_thread(frame.model_dump_json)
             for q in self.clients:
                 if q.full():
                     q.get_nowait()              # drop the oldest frame for slow clients
-                q.put_nowait(frame)
+                q.put_nowait(text)
             self.frames_sent += 1
             self.latest = frame
             next_tick = max(next_tick + self.period, now - self.period)   # no burst catch-up
@@ -366,8 +369,7 @@ def create_app(cfg: LiveConfig | None = None) -> FastAPI:
         q = b.subscribe()
         try:
             while True:
-                frame: Frame = await q.get()
-                await ws.send_text(frame.model_dump_json())
+                await ws.send_text(await q.get())
         except WebSocketDisconnect:
             pass
         finally:

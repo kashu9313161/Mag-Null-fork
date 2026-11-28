@@ -144,25 +144,47 @@ class Contact:
     def last_heard_s(self) -> float:
         return self.bursts[-1].end_s
 
+    # Recent-burst statistics are asked for many times per update (every gate
+    # cost, every merge pair check) but only change when a burst is added. They
+    # are cached against the burst count and the newest burst (UI perf fix:
+    # recomputing them was ~35 % of the time per block on the Tampere replay).
+    _cache: dict = field(default_factory=dict, repr=False, compare=False)
+
+    def _cached(self, key: tuple, compute):
+        stamp = (self.n_bursts, len(self.bursts), self.bursts[-1].start_s if self.bursts else None)
+        hit = self._cache.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        value = compute()
+        self._cache[key] = (stamp, value)
+        return value
+
     def medians(self, window: int) -> tuple[float, float, float]:
-        recent = list(itertools.islice(reversed(self.bursts), window))
-        return (float(np.median([b.bandwidth_hz for b in recent])),
-                float(np.median([b.duration_s for b in recent])),
-                float(np.median([b.snr_db for b in recent])))
+        def compute():
+            recent = list(itertools.islice(reversed(self.bursts), window))
+            return (float(np.median([b.bandwidth_hz for b in recent])),
+                    float(np.median([b.duration_s for b in recent])),
+                    float(np.median([b.snr_db for b in recent])))
+        return self._cached(("medians", window), compute)
 
     def band(self, window: int) -> tuple[float, float]:
         """Occupied band: 5th-95th percentile of recent burst centres (Hz)."""
-        f = [b.freq_hz for b in itertools.islice(reversed(self.bursts), window)]
-        lo, hi = np.percentile(f, [5, 95])
-        return float(lo), float(hi)
+        def compute():
+            f = [b.freq_hz for b in itertools.islice(reversed(self.bursts), window)]
+            lo, hi = np.percentile(f, [5, 95])
+            return float(lo), float(hi)
+        return self._cached(("band", window), compute)
 
     def hop_interval(self, window: int = 30) -> float | None:
         if len(self.bursts) < 6:
             return None
-        starts = [b.start_s for b in itertools.islice(reversed(self.bursts), window)]
-        gaps = -np.diff(starts)
-        gaps = gaps[gaps > 0]
-        return float(np.median(gaps)) if gaps.size else None
+
+        def compute():
+            starts = [b.start_s for b in itertools.islice(reversed(self.bursts), window)]
+            gaps = -np.diff(starts)
+            gaps = gaps[gaps > 0]
+            return float(np.median(gaps)) if gaps.size else None
+        return self._cached(("hop", window), compute)
 
 
 class Tracker:

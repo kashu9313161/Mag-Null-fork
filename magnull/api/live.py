@@ -135,6 +135,27 @@ def timing_for(source: SignalSource) -> Timing:
     return Timing(min(0.5, MAX_BLOCK_SAMPLES / source.sample_rate_hz), 5)
 
 
+def summarize(snap: dict) -> dict:
+    """The contact summary sent in every frame (UI P6/P7 perf fix).
+
+    Frames go out 10 times a second to every client, and full snapshots made
+    them 30-80 KB (measured with scripts/measure_stream.py), almost all of it
+    per-contact detail only the inspector needs for ONE contact. Frames keep
+    the same schema but drop the heavy lists (power series, channel sequence and
+    occupancy, risk-term breakdown, workflow history); the console fetches the
+    selected contact's full snapshot from GET /contacts/{id} about once a second.
+    """
+    out = dict(snap)
+    out["rf"] = dict(snap["rf"], power_series=[])
+    out["hop_profile"] = dict(snap["hop_profile"], channel_sequence_hz=None,
+                              channel_occupancy=None)
+    if snap.get("risk"):
+        out["risk"] = dict(snap["risk"], terms=[])
+    if snap.get("operator"):
+        out["operator"] = dict(snap["operator"], history=[])
+    return out
+
+
 def downsample_db(power_lin: np.ndarray, bins: int) -> list[float]:
     """Average adjacent bins in linear power, return dB rounded for the wire."""
     grouped = power_lin.reshape(*power_lin.shape[:-1], bins, -1).mean(axis=-1)
@@ -208,7 +229,7 @@ class Pipeline:
                 frames.append(dict(
                     t_s=hi, centre_freq_hz=centre_freq_hz, spectrum_db=spectrum,
                     noise_floor_db=floor,
-                    bursts=out_bursts, contacts=snaps, alerts=alert_dicts,
+                    bursts=out_bursts, contacts=[summarize(s) for s in snaps], alerts=alert_dicts,
                     eval=ev, sim_truth_tracks=tracks))
                 retune_alerts = []
         return frames
@@ -222,6 +243,8 @@ class Pipeline:
             bursts = list(c.bursts)
             now = c.last_heard_s
             snap = self.tracker.snapshot(c, now)
+            if self.ops is not None:                 # full enriched snapshot (risk, workflow)
+                snap = self.ops.latest(contact_id) or snap
         recent = [b for b in bursts if b.start_s >= now - window_s]
         freqs = np.array([b.freq_hz for b in recent])
         tol = 0.5 * float(np.median([b.bandwidth_hz for b in recent]))
