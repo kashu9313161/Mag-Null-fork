@@ -16,6 +16,11 @@ function load(): typeof DEFAULT {
 export function useConsoleLayout(mainRef: RefObject<HTMLElement | null>) {
   const [state, setState] = useState(load);
   const [mapFocus, setMapFocus] = useState(false);
+  // Scrolling the RF panels down shrinks the map to 30 % (not saved); back at the top it returns.
+  const [compact, setCompact] = useState(false);
+  const onCentreScroll = useCallback((e: { currentTarget: HTMLElement }) => {
+    setCompact(e.currentTarget.scrollTop > 24);
+  }, []);
 
   const update = useCallback((patch: Partial<typeof DEFAULT>) => {
     setState((s) => {
@@ -45,7 +50,7 @@ export function useConsoleLayout(mainRef: RefObject<HTMLElement | null>) {
 
   const style: CSSProperties = {
     gridTemplateColumns: `${state.rail ? "360px" : "30px"} minmax(0, 1fr) ${state.inspector ? "340px" : "30px"}`,
-    gridTemplateRows: mapFocus ? "minmax(0, 1fr) 28px 0px" : `${state.split}% 28px minmax(0, 1fr)`,
+    gridTemplateRows: mapFocus ? "minmax(0, 1fr) 28px 0px" : `${compact ? Math.min(30, state.split) : state.split}% 28px minmax(0, 1fr)`,
   };
-  return { ...state, mapFocus, setMapFocus, update, startDrag, style };
+  return { ...state, compact, onCentreScroll, mapFocus, setMapFocus, update, startDrag, style };
 }

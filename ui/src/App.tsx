@@ -202,13 +202,13 @@ export function App() {
             <div className="area-split" role="separator" aria-orientation="horizontal"
               aria-valuenow={layout.split} onPointerDown={layout.mapFocus ? undefined : layout.startDrag}>
               {!layout.mapFocus && <span className="grip" title="Drag to resize map / RF panels">⋯ drag ⋯</span>}
-              <span className="muted">{layout.mapFocus ? "Map focus" : `map ${layout.split}%`}</span>
+              <span className="muted">{layout.mapFocus ? "Map focus" : `map ${layout.compact ? Math.min(30, layout.split) : layout.split}%${layout.compact ? " (scrolled)" : ""}`}</span>
               <button onPointerDown={(e) => e.stopPropagation()} onClick={() => layout.setMapFocus(!layout.mapFocus)}
                 aria-pressed={layout.mapFocus}>
                 {layout.mapFocus ? "⤡ Restore panels" : "⤢ Map focus"}
               </button>
             </div>
-            <div className="area-centre">
+            <div className="area-centre" onScroll={layout.onCentreScroll}>
               <Prof id="Spectrum">{spectrum}</Prof>
               <Prof id="Waterfall">{waterfall}</Prof>
               <section>

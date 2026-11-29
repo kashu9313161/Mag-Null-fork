@@ -263,3 +263,5 @@ code { font: 11px var(--mono); }
 .side-strip { writing-mode: vertical-rl; width: 100%; height: 100%; background: var(--panel); border: none;
   color: var(--ink); font: 11px var(--mono); cursor: pointer; padding: 10px 0; text-align: start; }
 .side-strip:hover { background: #1a1916; }
+
+.layout-console { transition: grid-template-rows 0.2s ease; }
